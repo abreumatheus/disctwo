@@ -58,13 +58,15 @@ def main():
     dest.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest) as tmp:
         tmp = Path(tmp)
-        # Keep the packed program away from the player's destination in low RAM.
+        # Where to load the packed program: away from the player's destination in low RAM, and where the console's menu has nothing, as its
+        # interrupt handlers go on while the card is read. They are at 0x80100004 in BIOS 3.0 E, 0x801231d8 in 4.1 and 0x80140004 in 2.2 A.
+        # 0x80180000 to 0x801a8000 is empty in 2.2 A, 3.0 A and E, 4.0 I, 4.1 A and E.
         # No -fastload: it starts the program through a CPU breakpoint, which Mednafen lacks, so it couldn't be tested.
         subprocess.run([
             "docker", "run", "--rm", "--network=none", "-u", f"{os.getuid()}:{os.getgid()}",
             "-v", f"{ROOT}/build:/build:ro", "-v", f"{tmp}:/out", "-w", "/out", "disctwo-card", "sh", "-ec", """
                 for player in disctwo disctwo-lite; do
-                    ps1-packer /build/$player.exe -tload 0x80100000 -nopad -o $player.exe
+                    ps1-packer /build/$player.exe -tload 0x80188000 -nopad -o $player.exe
                     for bios in "$@"; do for slot in 1 2; do
                         builder -bios $bios -slot $slot -in $player.exe -out $player.$bios.$slot
                     done; done

@@ -41,13 +41,14 @@ class Console:
         if card: self.lid()
         self.x('keydown', 'grave')
         if card:                    # choose Memory Card in the console's menu until the loader has fetched the program
-            head = open(card, 'rb').read()[65 * 128:66 * 128]; time.sleep(8)
+            time.sleep(8)
             def fetched():
-                self.look()
-                if self.ram[0x100000:0x100080] == head: return True
+                if self.running(): return True
                 self.x('keyup', 'grave'); self.press('cross'); self.x('keydown', 'grave')
             self.until(fetched, 45, 1)
-        self.until(lambda: self.get('s_app') and self.get('frames') > 200, 25, 1); self.x('keyup', 'grave')
+        self.until(lambda: self.running() and self.get('frames') > 200, 25, 1); self.x('keyup', 'grave')
+    def running(self):              # the player is in memory, unpacked
+        exe = open(f'/w/build/disctwo{V}.exe', 'rb').read(); at, = struct.unpack_from('<I', exe, 24); self.look(); return self.ram[at & 0x1fffff:][:2048] == exe[2048:4096]
     def x(self, *a): run('xdotool', *a, env=self.env)
     def key(self, k, hold=.09): self.x('keydown', k); time.sleep(hold); self.x('keyup', k); time.sleep(.12)
     def press(self, *names):
