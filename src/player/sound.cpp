@@ -1,0 +1,158 @@
+#include "sound.hh"
+
+#include <string.h>
+
+#include "common/hardware/counters.h"
+#include "common/hardware/dma.h"
+#include "common/hardware/spu.h"
+#include "psyqo/kernel.hh"
+
+namespace {
+constexpr u32 SLOTS = 112, PLANE = SLOTS * OUT_PLANE, BASE = 0x1010;     // PSYQo keeps a silent sample at 0x1000
+static_assert(BASE + 8 * PLANE <= 512 * 1024);
+constexpr u32 START = 8;                                                 // batches to have ready before starting (0.18 s)
+
+u32 s_queue[3 + OUT_UNIT + 3 + Sound::MAX_PUSH];                         // 3 samples of history, then s_have samples
+u32 s_have, s_units, s_written, s_pushed;                                // s_written: samples in sound RAM
+u32 s_staging[8 * OUT_PLANE / 4];
+u32 s_rate, s_pitch, s_under;
+bool s_running, s_paused, s_finish;
+u32 s_played, s_cycles, s_fraction;                                      // position, and what is left over from converting time
+
+// CPU cycles since the last call. The sound chip runs off the same clock: one sample at 44.1 kHz is 768 cycles, always.
+// Timer 2 counts eighths of the clock but wraps every 15 ms; timer 1, which PSYQo has counting scanlines, tells how often.
+u32 elapsed() {
+    static u16 line, fine;
+    const u16 l = COUNTERS[1].value, f = COUNTERS[2].value;
+    u32 t = u16(f - fine), coarse = u16(l - line) * 269;
+    while (t + 32768 < coarse) t += 65536;
+    line = l, fine = f;
+    return t * 8;
+}
+void clock() {
+    const u32 e = elapsed();
+    if (!s_running) return;
+    s_cycles += e;
+    const u32 n = s_cycles / 768;
+    s_cycles -= n * 768;
+    s_fraction += n * s_pitch;
+    s_played += s_fraction >> 12;
+    s_fraction &= 4095;
+    if (s_played > s_written) s_played = s_written;
+}
+
+// One voice's share of a batch. Third-party: follows PSYQo's spu.cpp (MIT, Copyright (c) 2024 PCSX-Redux authors, see vendor/LICENSE.nugget).
+void upload(u32 to, const u32* from) {
+    psyqo::Kernel::fastEnterCriticalSection();                           // the CD handler changes bus timings that this depends on
+    SPU_CTRL = SPU_CTRL & ~0x30;
+    while (SPU_STATUS & 0x30);
+    SPU_RAM_DTA = to / 8;
+    SPU_CTRL = SPU_CTRL | 0x20;
+    while ((SPU_STATUS & 0x30) != 0x20);
+    DMA_CTRL[DMA_SPU].MADR = reinterpret_cast<uintptr_t>(from);
+    DMA_CTRL[DMA_SPU].BCR = 16 | (OUT_PLANE / 64) << 16;
+    psyqo::Kernel::dmaReleaseBarrier();
+    DMA_CTRL[DMA_SPU].CHCR = 0x01000201;
+    while (DMA_CTRL[DMA_SPU].CHCR & 0x01000000);
+    // The last 64 bytes are still in the SPU's buffer. Status bit 7 rises when they are written (found by PSYQo's authors);
+    // some emulators never set it, so give up after more time than it can take.
+    for (unsigned i = 0; i < 64 && !(SPU_STATUS & 0x80); i++);
+    psyqo::Kernel::fastLeaveCriticalSection();
+}
+
+u32 freeSlots() { return SLOTS - 1 - (s_written / Sound::BATCH - s_played / Sound::BATCH); }
+
+void convert() {
+    u32 at = 0;
+    while (s_have - at >= OUT_UNIT + 3 && (s_units || freeSlots())) {
+        out_convert(s_queue + 3 + at, s_staging + s_units * (OUT_PLANE / 16));
+        at += OUT_UNIT;
+        if (++s_units < 4) continue;
+        s_units = 0;
+        const u32 slot = s_written / Sound::BATCH % SLOTS;
+        for (u32 v = 0; v < 8; v++) {
+            u16* plane = reinterpret_cast<u16*>(s_staging) + v * (OUT_PLANE / 2);
+            if (slot == 0) plane[0] = 0x0400;                            // loop start
+            if (slot == SLOTS - 1) plane[OUT_PLANE / 2 - 8] = 0x0300;    // loop end: go back to the start
+            upload(BASE + v * PLANE + slot * OUT_PLANE, s_staging + v * (OUT_PLANE / 4));
+        }
+        s_written += Sound::BATCH;
+    }
+    if (at) memmove(s_queue, s_queue + at, (3 + (s_have -= at)) * 4);
+}
+
+void stopVoices() {
+    SPU_KEY_OFF_LOW = 0xff;                                              // fades out within 3 ms
+    s_running = false;
+    if (!s_finish || s_played < s_pushed) s_played -= s_played % 28;     // voices can only start at a block
+    s_cycles = s_fraction = 0;
+}
+void startVoices() {
+    // Volume registers hold half the volume. +1.0 does not fit but -1.0 does, so voices and main volume both invert.
+    static const u16 volume[4] = {0x7ffc, 0x7fc0, 0x7c00, 0x4000};
+    const u32 at = s_played / 28 % (SLOTS * 36) * 16;
+    for (u32 v = 0; v < 8; v++) {
+        auto& voice = SPU_VOICES[v];
+        voice.volumeLeft = v < 4 ? volume[v] : 0;
+        voice.volumeRight = v < 4 ? 0 : volume[v - 4];
+        voice.sampleRate = s_pitch;
+        voice.sampleStartAddr = (BASE + v * PLANE + at) / 8;
+        voice.adsrLo = 6 << 10 | 0xf;                                    // fade in within 3 ms, then stay at full level
+        voice.adsrHi = 6;
+        voice.sampleRepeatAddr = (BASE + v * PLANE) / 8;
+    }
+    elapsed();
+    SPU_KEY_ON_LOW = 0xff;                                               // one write, so all eight start on the same sample
+    for (u32 v = 0; v < 8; v++) SPU_VOICES[v].sampleRepeatAddr = (BASE + v * PLANE) / 8;
+    s_running = true;
+}
+}  // namespace
+
+void Sound::init() {
+    COUNTERS[2].mode = 0x200;
+    SPU_VOL_MAIN_LEFT = SPU_VOL_MAIN_RIGHT = 0x4000;                     // -1.0, see startVoices
+    DPCR = DPCR | 0x80000;
+    reset(44100);
+}
+void Sound::reset(u32 rate) {
+    if (s_running) stopVoices();
+    s_have = s_units = s_written = s_pushed = s_played = 0;
+    s_paused = s_finish = false;
+    s_rate = rate;
+    s_pitch = (rate * 4096 + 22050) / 44100;
+    memset(s_queue, 0, 12);
+}
+void Sound::pause(bool on) {
+    clock();
+    if (on && s_running) stopVoices();
+    s_paused = on;
+}
+void Sound::poll() {
+    clock();
+    convert();
+    const u32 ready = s_written - s_played;
+    if (s_running) {
+        if (ready >= BATCH) return;
+        if (s_finish) { if (s_played >= s_pushed) stopVoices(), s_paused = true; return; }
+        stopVoices();
+        s_under++;
+    } else if (!s_paused && (ready >= START * BATCH || (s_finish && ready))) startVoices();
+}
+u32* Sound::room() { return s_have < OUT_UNIT + 3 && !s_finish ? s_queue + 3 + s_have : nullptr; }
+void Sound::push(u32 n) { s_have += n, s_pushed += n; }
+void Sound::finish() {
+    if (s_finish) return;
+    // Fill up the last batch, plus one of silence, so that voices never run into old data.
+    const u32 n = 2 * BATCH - (s_units * OUT_UNIT + s_have) % BATCH + 3;
+    memset(s_queue + 3 + s_have, 0, n * 4);
+    s_have += n, s_finish = true;
+}
+u32 Sound::pushed() { return s_pushed; }
+u32 Sound::played() { return s_played < s_pushed ? s_played : s_pushed; }
+bool Sound::finished() { return s_finish && !s_running && s_have < OUT_UNIT + 3 && s_played >= s_pushed; }
+u32 Sound::rate() { return s_rate; }
+u32 Sound::underruns() { return s_under; }
+void Sound::cdAudio(bool on) {
+    SPU_VOL_CD_LEFT = SPU_VOL_CD_RIGHT = on ? 0x8000 : 0;                // -1.0 again
+    SPU_CTRL = on ? SPU_CTRL | 1 : SPU_CTRL & ~1;
+}
