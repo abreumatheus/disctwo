@@ -308,7 +308,7 @@ void App::bottom() {
     static const char* const modes[] = {"", "Repeat one", "Repeat all", "Shuffle"};
     if (m_noteUntil) return text(LEFT, 217, m_note, ACCENT);
     text(LEFT, 217, modes[Player::mode()], ACCENT);
-    if (!m_big && !m_help) text(LEFT + 31 * 8 - 4, 217, SQUARE, SHADES[2]), right(217, "Help", DIM);
+    if (!m_help) text(LEFT + 31 * 8 - 4, 217, SQUARE, SHADES[2]), right(217, "Help", DIM);
 }
 
 // A window with all the buttons, over whatever is on screen
