@@ -33,7 +33,7 @@ don't have the command, so without a modchip those consoles only play audio CDs.
 | No modchip | [Memory card](#memory-card) |
 | Modchip, or something else that boots burned discs, like Tonyhax | [Boot CD](#boot-cd). Burn it and you are done |
 | No memory card to spare, or no way to write to one | [Boot CD](#boot-cd). You will need a modchip or Tonyhax |
-| Several consoles that boot burned discs | [Boot CD](#boot-cd). One disc works in all of them. Memory cards are made for one model and BIOS |
+| Several consoles that boot burned discs | [Boot CD](#boot-cd). There is one disc for PAL consoles and one for all others. Memory cards are made for one model and BIOS |
 | Japanese console, no modchip | [Memory card](#memory-card), but only for audio CDs |
 
 There are two memory card versions:
@@ -110,8 +110,8 @@ Don't use this card for saves anymore. The PS2 browser and most memory card mana
 For this one the console has to boot burned discs already, with a modchip or something like Tonyhax. The unlock command only works
 once disctwo is running.
 
-1. Keep `disctwo.cue` and `disctwo.bin` in the same folder.
-2. Burn `disctwo.cue` to a CD-R at low speed, for example with ImgBurn. On Linux or a Mac: `cdrdao write disctwo.cue`
+1. Pick the disc for your console: `disctwo-pal` for PAL, `disctwo` for US, Japanese and all others. Keep its `.cue` and `.bin` in the same folder.
+2. Burn the `.cue` to a CD-R at low speed, for example with ImgBurn. On Linux or a Mac: `cdrdao write disctwo.cue`
 3. Boot the PlayStation with it.
 4. When it says "Please insert disc 2", open the lid, swap in your music and close the lid.
 
@@ -162,7 +162,7 @@ off the end of each song.
 |---|---|
 | disctwo does not start from the memory card | Make sure the image matches your model and slot. If your model has more than one BIOS version, try the others. If you wrote full, try lite |
 | CARD2 says "64 KiB mirror" | The card only has half the storage it claims. Write lite to it instead |
-| The boot CD does not start | Your console needs a modchip or something like Tonyhax for this. Otherwise use the memory card |
+| The boot CD does not start | Your console needs a modchip or something like Tonyhax for this. Without one, use the memory card. With one, check that you burned the right disc for your console, and try a lower speed |
 | "No disc that I can read." | Make sure the disc is finalised and is ISO 9660. If an audio CD plays fine, burn the CD-R again at a lower speed |
 | No cover | It has to be in the tags and within the [size limits](#limits). Lite has no covers |
 
@@ -173,10 +173,10 @@ Something else? [Open an issue](https://github.com/abreumatheus/disctwo/issues) 
 You need Docker, and Python 3 for the memory cards. No BIOS dump is needed.
 
     docker build -t disctwo-cc tools     # once
-    ./build.sh player                    # boot CD: build/disctwo.cue and .bin
+    ./build.sh player                    # boot CDs: build/disctwo.cue and build/disctwo-pal.cue
     python3 tools/mkcard.py              # memory cards: build/card/full and build/card/lite
     ./tools/ps2/build.sh                 # CARD2 and CHECK2: build/ps2
-    python3 tools/release.py 1.0.0       # all of the above as zip files: build/release
+    python3 tools/release.py 1.0.1       # all of the above as zip files: build/release
 
 `tools/ps2/build.sh` packs the lite image for the SCPH-1001 v2.2, slot 2 as `WRITE.MCD`. For another one, give it the path of the
 `.mcr` file. Keep `build/card/LICENSE.TXT` with any memory card images you distribute.
@@ -205,7 +205,6 @@ How much of the console's CPU time each decoder takes:
 | Same FLAC, `dr_flac` (plain C) | 65% | 93% |
 | MP3 320k stereo 44.1 kHz, `gmp3` (GTE + assembly) | 60% | 68% |
 | Sound output, needed on top of either | 7% | 8% |
-| Same MP3, Helix (plain C, no longer in this project) | 185% | 202% |
 
 The numbers come from `tools/sim.c`, a PS1 timing simulator written for this project.
 
@@ -281,7 +280,8 @@ Audio CDs take the chip's direct input instead, untouched.
   seeking in variable-rate MP3s.
 - A folder or playlist shows at most 1000 entries. Names are shown in Latin-1; other characters become `?`.
 - Covers: JPEG up to 1500x1500 and PNG up to 1000x1000, not interlaced, from ID3v2 tags and FLAC picture blocks. Not from files such as `cover.jpg`.
-- Interrupt handlers must not touch the GTE or scratchpad, which the decoders use. PSYQo's don't.
+- Interrupt handlers must not touch the GTE or scratchpad, which the decoders use, and need a stack of their own, as the cover decoder's
+  is in the scratchpad at times. PSYQo's are fine.
 
 ## Licence
 

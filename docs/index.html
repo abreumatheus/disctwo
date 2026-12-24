@@ -144,7 +144,7 @@ Playing <i>Brothers in Arms</i> by Dire Straits. Click a picture for the full si
 <tr valign="top"><td>No modchip</td><td><b><a href="#card">Memory card</a></b></td></tr>
 <tr valign="top"><td>Modchip, or something else that boots burned discs, like Tonyhax</td><td><b><a href="#bootcd">Boot CD</a></b>. Burn it and you are done.</td></tr>
 <tr valign="top"><td>No memory card to spare, or no way to write to one</td><td><b><a href="#bootcd">Boot CD</a></b>. You will need a modchip or Tonyhax.</td></tr>
-<tr valign="top"><td>Several consoles that boot burned discs</td><td><b><a href="#bootcd">Boot CD</a></b>. One disc works in all of them. Memory cards are made for one model and BIOS.</td></tr>
+<tr valign="top"><td>Several consoles that boot burned discs</td><td><b><a href="#bootcd">Boot CD</a></b>. There is one disc for PAL consoles and one for all others. Memory cards are made for one model and BIOS.</td></tr>
 <tr valign="top"><td>Japanese console, no modchip</td><td><b><a href="#card">Memory card</a></b>, but only for audio CDs</td></tr>
 </table>
 
@@ -224,8 +224,8 @@ The <a href="https://github.com/abreumatheus/disctwo/blob/main/tools/ps2/README.
 <table width="660" border="0" cellspacing="0" cellpadding="14" summary="Boot CD guide"><tr valign="top"><td>
 <p>For this one the console has to boot burned discs already, with a modchip or something like Tonyhax. The unlock command only works once disctwo is running.</p>
 <ol>
-<li>Keep <tt>disctwo.cue</tt> and <tt>disctwo.bin</tt> in the same folder.
-<li>Burn <tt>disctwo.cue</tt> to a CD-R at low speed, for example with ImgBurn. On Linux or a Mac: <tt>cdrdao&nbsp;write&nbsp;disctwo.cue</tt>
+<li>Pick the disc for your console: <tt>disctwo-pal</tt> for PAL, <tt>disctwo</tt> for US, Japanese and all others. Keep its <tt>.cue</tt> and <tt>.bin</tt> in the same folder.
+<li>Burn the <tt>.cue</tt> to a CD-R at low speed, for example with ImgBurn. On Linux or a Mac: <tt>cdrdao&nbsp;write&nbsp;disctwo.cue</tt>
 <li>Boot the PlayStation with it.
 <li>When it says "Please insert disc 2", open the lid, swap in your music and close the lid.
 </ol>
@@ -293,7 +293,7 @@ Singles/Sultans Of Swing.mp3</pre>
 <tr bgcolor="#C8C8D0" align="left"><th width="38%">What happens</th><th>What to try</th></tr>
 <tr valign="top"><td>disctwo does not start from the memory card</td><td>Make sure the image matches your model and slot. If your model has more than one BIOS version, try the others. If you wrote full, try lite.</td></tr>
 <tr valign="top"><td>CARD2 says "64 KiB mirror"</td><td>The card only has half the storage it claims. Write lite to it instead.</td></tr>
-<tr valign="top"><td>The boot CD does not start</td><td>Your console needs a modchip or something like Tonyhax for this. Otherwise use the memory card.</td></tr>
+<tr valign="top"><td>The boot CD does not start</td><td>Your console needs a modchip or something like Tonyhax for this. Without one, use the memory card. With one, check that you burned the right disc for your console, and try a lower speed.</td></tr>
 <tr valign="top"><td>"No disc that I can read."</td><td>Make sure the disc is finalised and is ISO 9660. If an audio CD plays fine, burn the CD-R again at a lower speed.</td></tr>
 <tr valign="top"><td>No cover</td><td>It has to be in the tags and within the <a href="#limits">size limits</a>. Lite has no covers.</td></tr>
 </table>
