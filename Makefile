@@ -30,11 +30,13 @@ PFLAGS = -march=mips1 -mtune=r3000 -mabi=32 -EL -fno-pic -mno-shared -mno-abical
 V = $(if $(LITE),-lite)
 P = build/player$(V)
 POBJ = $(addprefix $(P)/,main.o player.o stream.o sound.o drive.o catalog.o print.o $(if $(LITE),,cover.o art.o) gmp3.o gmp3_asm.o gmp3_tab.o gflac.o gflac_asm.o out_asm.o)
-player: build/disctwo$(V).cue
-# LICENSE_DAT: optional path to the console region's licence file, which can't be distributed
+player: build/disctwo$(V).cue build/disctwo$(V)-pal.cue
 LICENCES = LICENSE vendor/LICENSE.nugget $(addprefix $(PSYQO)/third_party/EASTL/,LICENSE 3RDPARTYLICENSES.TXT)
 build/LICENSE.TXT: $(LICENCES) Makefile | $(P) ; cat $(LICENCES) > $@
-build/disctwo$(V).cue: build/disctwo$(V).exe tools/mkboot.py build/LICENSE.TXT ; python3 tools/mkboot.py $< build/LICENSE.TXT build/disctwo$(V) $(LICENSE_DAT)
+# One disc for PAL consoles, one for all others
+build/disctwo$(V).cue: LIC = vendor/licensej.dat
+build/disctwo$(V)-pal.cue: LIC = vendor/licensee.dat
+build/disctwo$(V).cue build/disctwo$(V)-pal.cue: build/disctwo$(V).exe tools/mkboot.py build/LICENSE.TXT vendor/licensee.dat vendor/licensej.dat ; python3 tools/mkboot.py $< build/LICENSE.TXT $(basename $@) $(LIC)
 $(P)/%.o: src/player/%.cpp Makefile $(HDR) $(wildcard src/player/*.hh) | $(P) ; $(CROSS)g++ $(PFLAGS) $(if $(LITE),-DLITE) $(INC) -c -o $@ $<
 $(P)/%.o: %.c Makefile $(HDR) | $(P) ; $(CC) $(patsubst -msoft-float,-mfp32,$(CFLAGS)) $(INC) -c -o $@ $<
 $(P)/%.o: %.S Makefile $(HDR) | $(P) ; $(CC) $(patsubst -msoft-float,-mfp32,$(CFLAGS)) $(INC) -c -o $@ $<

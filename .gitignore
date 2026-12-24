@@ -5,8 +5,7 @@ __pycache__/
 # Design notes and plans, kept local: docs/ is the web page
 /notes/
 
-# Copyrighted files you may put here: Sony's licence data, a console BIOS, music
-/*.dat
+# Copyrighted files you may put here: a console BIOS, music
 /*.bin
 /*.mp3
 /*.flac
