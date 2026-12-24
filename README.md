@@ -176,6 +176,7 @@ You need Docker, and Python 3 for the memory cards. No BIOS dump is needed.
     ./build.sh player                    # boot CD: build/disctwo.cue and .bin
     python3 tools/mkcard.py              # memory cards: build/card/full and build/card/lite
     ./tools/ps2/build.sh                 # CARD2 and CHECK2: build/ps2
+    python3 tools/release.py 1.0.0       # all of the above as zip files: build/release
 
 `tools/ps2/build.sh` packs the lite image for the SCPH-1001 v2.2, slot 2 as `WRITE.MCD`. For another one, give it the path of the
 `.mcr` file. Keep `build/card/LICENSE.TXT` with any memory card images you distribute.
