@@ -29,11 +29,11 @@ class RawRead final : public psyqo::CDRomDevice::Action<ReadState> {
     RawRead() : Action("RawRead") {}
     volatile u32 m_done = 0;
     volatile bool m_cancel = false;
-    void start(u32 lba, u32 count, void* dst, u32 patience) {
+    void start(u32 lba, u32 count, void* dst, u32 patience, u8* ring, u32 size) {
         registerMe(&Drive::cd);
         setCallback(finished);
         setState(ReadState::SETLOC);
-        m_patience = patience, m_lba = lba, m_count = count, m_dst = static_cast<u8*>(dst), m_done = 0, m_cancel = m_bad = m_waiting = false;
+        m_end = ring ? ring + size * 2048 : nullptr, m_size = size * 2048, m_patience = patience, m_lba = lba, m_count = count, m_dst = static_cast<u8*>(dst), m_done = 0, m_cancel = m_bad = m_waiting = false;
         eastl::atomic_signal_fence(eastl::memory_order_release);
         psyqo::MSF msf(lba + 150);
         CD::Command.send(CD::CDL::SETLOC, itob(msf.m), itob(msf.s), itob(msf.f));
@@ -51,7 +51,8 @@ class RawRead final : public psyqo::CDRomDevice::Action<ReadState> {
     volatile bool m_waiting = false;
     volatile u32 m_since;
     u32 m_lba, m_count, m_patience;
-    u8* m_dst;
+    u8 *m_dst, *m_end;
+    u32 m_size;
     bool m_bad;
     bool dataReady(const psyqo::CDRomDevice::Response&) override {
         CD::Ctrl.throwAway();
@@ -70,11 +71,13 @@ class RawRead final : public psyqo::CDRomDevice::Action<ReadState> {
             return pause();
         }
         if (h[3] == 2) for (unsigned i = 0; i < 8; i++) CD::Fifo.throwAway();
+        u8* to = m_dst + m_done * 2048;
+        if (m_end && to >= m_end) to -= m_size;
         // Third-party: the transfer is that of PSYQo's cdrom-device-readsectors.cpp (MIT, Copyright (c) 2022 PCSX-Redux authors,
         // see vendor/LICENSE.nugget): faster bus timing while the CPU waits for it.
         psyqo::Hardware::SBus::Dev5Ctrl = 0x20943;
         psyqo::Hardware::SBus::ComCtrl = 0x1323;
-        DMA_CTRL[DMA_CDROM].MADR = reinterpret_cast<uintptr_t>(m_dst + m_done * 2048);
+        DMA_CTRL[DMA_CDROM].MADR = reinterpret_cast<uintptr_t>(to);
         DMA_CTRL[DMA_CDROM].BCR = 512 | 0x10000;
         psyqo::Kernel::dmaReleaseBarrier();
         DMA_CTRL[DMA_CDROM].CHCR = 0x11000000;
@@ -147,7 +150,7 @@ class Single final : public psyqo::CDRomDevice::Action<CommandState> {
 }  // namespace
 
 bool Drive::idle() { s_read.watch(); return cd.isIdle(); }
-void Drive::read(u32 lba, u32 count, void* dst, u32 patience) { s_read.start(lba, count, dst, patience); }
+void Drive::read(u32 lba, u32 count, void* dst, u32 patience, u8* ring, u32 size) { s_read.start(lba, count, dst, patience, ring, size); }
 u32 Drive::done() { return s_read.m_done; }
 bool Drive::ok() { return s_ok; }
 void Drive::cancel() { s_read.m_cancel = true; }

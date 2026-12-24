@@ -13,6 +13,21 @@ static u32 s_size, s_fed, s_max;        /* bytes in the file, and taken; progres
 static u32 s_work[(188 * 188 * 3 * 2 + 8192) / 4], s_used;
 
 typedef struct { u32 v; } __attribute__((packed, may_alias)) word;     /* at any address */
+/* 1 KB of memory without wait states. The music decoders use it too, but keep nothing there between calls: good for one step. */
+#ifdef __mips__
+#define SPAD ((void *)0x1f800000)
+/* Runs f with its stack at the end of the scratchpad, for f with more variables than registers. Interrupts have a stack of their own. */
+static int fast(int (*f)(void)) {
+  register int (*to)(void) __asm__("$25") = f; register int r __asm__("$2");
+  __asm__ volatile("move $16, $29\n li $29, 0x1f8003f0\n jalr $25\n move $29, $16" : "=r"(r), "+r"(to) :
+    : "$1", "$3", "$4", "$5", "$6", "$7", "$8", "$9", "$10", "$11", "$12", "$13", "$14", "$15", "$16", "$24", "$31", "hi", "lo", "memory");
+  return r;
+}
+#else
+static u32 s_spad[256];
+#define SPAD ((void *)s_spad)
+static int fast(int (*f)(void)) { return f(); }
+#endif
 static u32 be32(const u8 *p) { return (u32)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 
 /* ---- shrinking: 3 x 3 evenly spread samples for each pixel of the result */
@@ -41,9 +56,9 @@ static void added(void) {
 
 /* ---- PNG */
 #define FAST 10
-typedef struct { u16 fast[1 << FAST], count[16], sym[288]; } codes;
+typedef struct { u32 fast[1 << FAST]; u16 count[16], sym[288]; } codes;
 static codes s_lit, s_dist;
-static u32 hold; static int nb;         /* bits read ahead, lowest first */
+static u32 hold, z_st;                  /* bits read ahead, lowest first, and how many of the 32 are used up (only the lowest 5 bits count) */
 static enum { P_HEAD, P_BLOCK, P_STORED, P_CODES } p_state;
 static u32 p_last, p_left;
 static u32 p_w, p_h, p_depth, p_type, p_bpp, p_row, p_y;       /* p_bpp: distance to the pixel on the left; p_row: bytes per row */
@@ -54,7 +69,7 @@ static u32 c_left, c_have; static u8 c_head[8], c_ihdr[13], c_pal[768], *c_to; s
 static int c_seen;
 
 static void png_open(void) {
-  p_state = P_HEAD; p_last = p_y = w_at = w_row = hold = nb = 0;
+  p_state = P_HEAD; p_last = p_y = w_at = w_row = hold = 0;
   c_mode = C_SKIP, c_left = 8, c_have = c_seen = 0;
   memset(c_pal, 0, sizeof c_pal);
 }
@@ -82,79 +97,142 @@ static u32 png_feed(const u8 *p, u32 n) {
   return p - from;
 }
 
-/* Input is checked once per step: s_in holds enough for it, or ends with zeros. */
-#define FILL() do { hold |= ((const word *)ip)->v << nb; ip += (31 - nb) >> 3; nb |= 24; } while (0)
-static u32 bits(int n) { u32 v; if (nb < n) FILL(); v = hold & ((1u << n) - 1); hold >>= n; nb -= n; return v; }
-static void build(codes *h, const u8 *len, u32 n) {
+/* Input is checked once per step: s_in holds enough for it, or ends with zeros. Refilled at 16 used bits, so there are always 17. */
+#define ZFILL() do { if (st & 16) { h |= (u32)*(const u16 *)p << (-st & 31); st -= 16; p += 2; } } while (0)
+#define ZOUT() (hold = h, z_st = st, ip = p)
+#define ZIN() (h = hold, st = z_st, p = ip)
+static u32 bits(int n) { u32 v = hold & ((1u << n) - 1), h = hold >> n, st = z_st + n; const u8 *p = ip; ZFILL(); ZOUT(); return v; }     /* up to 16 */
+/* Entries of codes.fast. Literals: value << 8 | bits. Others have bit 31 set: base << 16 | extra bits << 8 | bits. The end of the block:
+ * bit 30 as well. 3 << 30 alone: look at it with slow(). */
+#define ZSLOW (3u << 30)
+enum { LITERALS, LENGTHS, DISTANCES };
+static const u16 z_base[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+static const u16 z_back[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+static const u8 z_more[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+static u32 entry(int kind, u32 s) {
+  if (kind == DISTANCES) return s > 29 ? ZSLOW : 1u << 31 | (u32)z_back[s] << 16 | (s > 3 ? (s >> 1) - 1 : 0) << 8;
+  if (kind == LITERALS || s < 256) return s << 8;
+  return s == 256 ? ZSLOW : s > 285 ? ZSLOW : 1u << 31 | (u32)z_base[s - 257] << 16 | z_more[s - 257] << 8;
+}
+static void build(codes *h, const u8 *len, u32 n, int kind) {
   u16 at[16], next[16]; u32 i, l, k, code = 0;
-  memset(h, 0, sizeof *h);
+  memset(h->count, 0, sizeof h->count + sizeof h->sym);
+  for (i = 0; i < 1 << FAST; i++) h->fast[i] = ZSLOW;
   for (i = 0; i < n; i++) h->count[len[i]]++;
   h->count[0] = at[0] = 0;
   for (l = 1; l < 16; l++) at[l] = at[l - 1] + h->count[l - 1], next[l] = code = (code + h->count[l - 1]) << 1;
   for (i = 0; i < n; i++) {
     if (!(l = len[i])) continue;
     h->sym[at[l]++] = i;
-    u32 c = next[l]++, r = 0;
+    u32 c = next[l]++, r = 0, e = entry(kind, i);
     if (l > FAST) continue;
+    if (e != ZSLOW || i == 256) e |= l;
     for (k = 0; k < l; k++) r |= (c >> k & 1) << (l - 1 - k);
-    for (; r < 1 << FAST; r += 1 << l) h->fast[r] = i << 4 | l;
+    for (; r < 1 << FAST; r += 1 << l) h->fast[r] = e;
   }
 }
-static u32 slow(const codes *h) {       /* codes of more than FAST bits. 999: there is no such code */
+static __attribute__((noinline)) u32 slow(const codes *h, int kind) {      /* any code. Returns what the table would have; bits 0 if there is no such code */
   int code = 0, first = 0, index = 0, l;
   for (l = 1; l < 16; l++) {
-    code |= hold & 1; hold >>= 1; nb--;
+    code |= hold >> (l - 1) & 1;
     const int c = h->count[l];
-    if (code - c < first) { index += code - first; return index >= 0 && index < 288 ? h->sym[index] : 999; }
+    if (code - c < first) { index += code - first; return index >= 0 && index < 288 ? entry(kind, h->sym[index]) | (entry(kind, h->sym[index]) == ZSLOW && h->sym[index] != 256 ? 0 : l) : ZSLOW; }
     index += c; first = (first + c) << 1; code <<= 1;
   }
-  return 999;
+  return ZSLOW;
 }
-#define SYM(h, s) do { const u32 e_ = (h)->fast[hold & ((1 << FAST) - 1)]; if (e_) hold >>= e_ & 15, nb -= e_ & 15, s = e_ >> 4; else s = slow(h); } while (0)
+#define ZSYM(e, t, kind) do { e = (t)->fast[h & ((1 << FAST) - 1)]; if (e == ZSLOW) { ZOUT(); e = slow(t, kind); } h >>= e & 31; st += e & 31; ZFILL(); } while (0)
 
 static int lengths(u32 type) {          /* the code tables at the start of a block */
   static const u8 order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
   u8 len[320]; u32 i, s;
   if (type == 1) {
     for (i = 0; i < 288; i++) len[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
-    build(&s_lit, len, 288); memset(len, 5, 30); build(&s_dist, len, 30);
+    build(&s_lit, len, 288, LENGTHS); memset(len, 5, 30); build(&s_dist, len, 30, DISTANCES);
     return 1;
   }
   const u32 nl = bits(5) + 257, nd = bits(5) + 1, nc = bits(4) + 4;
   memset(len, 0, 19);
   for (i = 0; i < nc; i++) len[order[i]] = bits(3);
-  build(&s_lit, len, 19);
+  build(&s_lit, len, 19, LITERALS);
   for (i = 0; i < nl + nd;) {
-    if (nb < 15) FILL();
-    SYM(&s_lit, s);
-    if (s < 16) { len[i++] = s; continue; }
+    u32 h, st; const u8 *p;
+    ZIN(); ZSYM(s, &s_lit, LITERALS); ZOUT();
+    if (s >> 31) return 0;
+    if ((s >>= 8) < 16) { len[i++] = s; continue; }
     u32 v = 0, n;
     if (s == 16) { if (!i) return 0; v = len[i - 1]; n = 3 + bits(2); }
     else if (s == 17) n = 3 + bits(3);
-    else if (s == 18) n = 11 + bits(7);
-    else return 0;
+    else n = 11 + bits(7);
     if (i + n > nl + nd) return 0;
     while (n--) len[i++] = v;
   }
-  build(&s_dist, len + nl, nd); build(&s_lit, len, nl);
+  build(&s_dist, len + nl, nd, DISTANCES); build(&s_lit, len, nl, LENGTHS);
   return 1;
 }
 
-static int unfilter(const u8 *r, u8 *c, const u8 *u) {     /* filtered row, result, row above */
-  const u32 f = *r++, n = p_row, b = p_bpp; u32 i, ch;
-  if (f == 0) memcpy(c, r, n);
-  else if (f == 1) for (i = 0; i < n; i++) c[i] = r[i] + c[(int)i - (int)b];
-  else if (f == 2) for (i = 0; i < n; i++) c[i] = r[i] + u[i];
-  else if (f == 3) for (i = 0; i < n; i++) c[i] = r[i] + ((c[(int)i - (int)b] + u[i]) >> 1);
-  else if (f == 4) for (ch = 0; ch < b; ch++) {           /* one channel at a time, so that left and upper left stay in registers */
-    int left = 0, corner = 0; const u8 *q = r + ch, *v = u + ch, *e = r + n; u8 *o = c + ch;
-    for (; q < e; q += b, v += b, o += b) {
-      const int up = *v; int x = up - corner, y = left - corner, z = x + y;
-      if (x < 0) x = -x; if (y < 0) y = -y; if (z < 0) z = -z;
-      if (x > y || x > z) left = y <= z ? up : corner;
-      corner = up; *o = left = (left + *q) & 255;
+/* Several bytes in one register: the carries between them are kept apart by treating the top bits on their own. */
+#define LOW 0x7f7f7f7fu
+#define ADD(a, b, m) ((((a) & LOW & (m)) + ((b) & LOW & (m))) ^ (((a) ^ (b)) & ~LOW & (m)))
+#define MEAN(a, b) (((a) & (b)) + ((((a) ^ (b)) & 0xfefefefe) >> 1))
+#define RGB 0xffffffu
+/* a: left, b: above, c: above left. The usual definition compares three distances; this is the same with fewer steps. */
+static inline __attribute__((always_inline)) u32 paeth(int a, int b, int c) {
+  int up, left;
+  if (a < b) { if (c >= b) return a; if (c <= a) return b; up = b - c; left = c - a; }
+  else { if (c >= a) return b; if (c <= b) return a; up = c - b; left = a - c; }
+  return 2 * up <= left ? a : 2 * left <= up ? b : c;
+}
+static const u8 *f_r, *f_u; static u8 *f_c;     /* filtered row, row above, result; the last two are aligned */
+/* These work on whole words, and may run up to 11 bytes over the end of the row. */
+static int unfilter4(void) {
+  const u32 f = f_r[0], *u = (const u32 *)f_u, *end = (const u32 *)(f_u + p_row); const word *r = (const word *)(f_r + 1); u32 *c = (u32 *)f_c, a = 0;
+  if (f == 1) for (; u < end; u++, r++, c++) { const u32 x = r->v; *c = a = ADD(a, x, ~0u); }
+  else if (f == 3) for (; u < end; u++, r++, c++) { const u32 x = r->v, b = *u, m = MEAN(a, b); *c = a = ADD(m, x, ~0u); }
+  else {
+    u32 a0 = 0, a1 = 0, a2 = 0, a3 = 0, old = 0;
+    for (; u < end; u++, r++, c++) {
+      const u32 x = r->v, b = *u;
+      a0 = (paeth(a0, b & 255, old & 255) + x) & 255; a1 = (paeth(a1, b >> 8 & 255, old >> 8 & 255) + (x >> 8)) & 255;
+      a2 = (paeth(a2, b >> 16 & 255, old >> 16 & 255) + (x >> 16)) & 255; a3 = (paeth(a3, b >> 24, old >> 24) + (x >> 24)) & 255;
+      *c = a0 | a1 << 8 | a2 << 16 | a3 << 24; old = b;
     }
-  } else return 0;
+  }
+  return 1;
+}
+static int unfilter3(void) {            /* 4 pixels in 3 words */
+  const u32 f = f_r[0], *u = (const u32 *)f_u, *end = (const u32 *)(f_u + p_row); const word *r = (const word *)(f_r + 1); u32 *c = (u32 *)f_c, a = 0;
+#define FOURPIXELS(LOAD, PIXEL) \
+    for (; u < end; u += 3, r += 3, c += 3) { \
+      u32 x = r[0].v, y = r[1].v, z = r[2].v, o; LOAD \
+      PIXEL(x, bx) o = a; PIXEL(x >> 24 | y << 8, bx >> 24 | by << 8) c[0] = o | a << 24; o = a >> 8; \
+      PIXEL(y >> 16 | z << 16, by >> 16 | bz << 16) c[1] = o | a << 16; o = a >> 16; PIXEL(z >> 8, bz >> 8) c[2] = o | a << 8; \
+    }
+#define ABOVE const u32 bx = u[0], by = u[1], bz = u[2];
+  if (f == 1) {
+#define SUB(x, b) { const u32 x_ = x; a = ADD(a, x_, RGB); }
+    FOURPIXELS(, SUB)
+  } else if (f == 3) {
+#define AVERAGE(x, b) { const u32 x_ = x, b_ = b, m_ = MEAN(a, b_); a = ADD(m_, x_, RGB); }
+    FOURPIXELS(ABOVE, AVERAGE)
+  } else {
+    u32 a0 = 0, a1 = 0, a2 = 0, c0 = 0, c1 = 0, c2 = 0;
+#define PAETH(x, b) { const u32 x_ = x, b_ = b, b0 = b_ & 255, b1 = b_ >> 8 & 255, b2 = b_ >> 16 & 255; \
+    a0 = (paeth(a0, b0, c0) + x_) & 255; a1 = (paeth(a1, b1, c1) + (x_ >> 8)) & 255; a2 = (paeth(a2, b2, c2) + (x_ >> 16)) & 255; \
+    c0 = b0; c1 = b1; c2 = b2; a = a0 | a1 << 8 | a2 << 16; }
+    FOURPIXELS(ABOVE, PAETH)
+  }
+  return 1;
+}
+static __attribute__((noinline)) int unfilter(const u8 *r, u8 *c, const u8 *u) {     /* filtered row, result, row above */
+  const u32 f = *r++, n = p_row, b = p_bpp; u32 i;
+  if (f == 0) memcpy(c, r, n);
+  else if (f == 2) for (i = 0; i < n; i += 4) { const u32 x = ((const word *)(r + i))->v, y = *(const u32 *)(u + i); *(u32 *)(c + i) = ADD(x, y, ~0u); }
+  else if (f > 4) return 0;
+  else if (b == 3 || b == 4) { f_r = r - 1; f_u = u; f_c = c; return fast(b == 3 ? unfilter3 : unfilter4); }
+  else if (f == 1) for (i = 0; i < n; i++) c[i] = r[i] + c[(int)i - (int)b];
+  else if (f == 3) for (i = 0; i < n; i++) c[i] = r[i] + ((c[(int)i - (int)b] + u[i]) >> 1);
+  else for (i = 0; i < n; i++) c[i] = r[i] + paeth(c[(int)i - (int)b], u[i], u[(int)i - (int)b]);
   return 1;
 }
 static int png_row(void) {
@@ -162,6 +240,11 @@ static int png_row(void) {
   if (!unfilter(p_win + w_row, c, p_line[p_y & 1])) return 0;
   while (wanted(p_y)) {
     const u32 wide = p_depth >> 4, mask = (1 << p_depth) - 1;
+    if (p_depth == 8 && (p_type == 2 || p_type == 6)) for (i = 0; i < s_w; i++) {      /* the usual ones, faster */
+      const u8 *p = c + s_x[i][0], *q = c + s_x[i][1], *o = c + s_x[i][2]; u16 *const s = s_sum[i];
+      if (p_type == 2 || (p[3] & q[3] & o[3]) == 255) { s[0] += p[0] + q[0] + o[0]; s[1] += p[1] + q[1] + o[1]; s[2] += p[2] + q[2] + o[2]; }
+      else for (k = 0; k < 3; k++) { p = c + s_x[i][k]; const u32 a = p[3] + 1; s[0] += p[0] * a >> 8; s[1] += p[1] * a >> 8; s[2] += p[2] * a >> 8; }
+    } else
     for (i = 0; i < s_w; i++) for (k = 0; k < 3; k++) {
       const u32 x = s_x[i][k]; const u8 *p; u32 r, g, b;
       if (p_depth < 8) {
@@ -199,15 +282,41 @@ static int png_head(void) {
   memset(s_work, 0, 2 * line);                            /* 8 bytes in front are the pixel left of the first one */
   p_line[0] = (u8 *)s_work + 8; p_line[1] = p_line[0] + line; p_win = (u8 *)s_work + 2 * line; p_size = sizeof s_work - 2 * line;
   scale(p_w, p_h, p_w, p_h);
+  if (p_depth == 8 && (p_type == 2 || p_type == 6)) { u32 i; for (i = 0; i < 3 * s_w; i++) s_x[i / 3][i % 3] *= p_bpp; }       /* bytes */
+  z_st = 32; hold = ((const u16 *)ip)[0] | (u32)((const u16 *)ip)[1] << 16; ip += 4;
   bits(16);                                               /* zlib header */
   p_state = P_BLOCK;
   return ART_MORE;
 }
+static u8 *z_w, *z_lim;
+static int inflate(void) {              /* fills the window from z_w to z_lim or a little further, or to the end of the block */
+  u32 h, st, e, d, n; const u8 *p; u8 *w = z_w, *const lim = z_lim;
+  ZIN();
+  while (w < lim) {
+    e = s_lit.fast[h & ((1 << FAST) - 1)]; h >>= e & 31; st += e;
+    if ((s32)e >= 0) { *w++ = e >> 8; ZFILL(); continue; }
+    if (e == ZSLOW) {
+      st -= e; ZOUT(); e = slow(&s_lit, LENGTHS); h >>= e & 31; st += e;
+      if ((s32)e >= 0) { *w++ = e >> 8; ZFILL(); continue; }
+      if (e == ZSLOW) return ART_BAD;
+    }
+    ZFILL();
+    if (e >> 30 & 1) { p_state = P_BLOCK; break; }
+    n = e >> 16 & 0x7fff; d = e >> 8 & 31; n += h & ((1u << d) - 1); h >>= d; st += d; ZFILL();
+    ZSYM(e, &s_dist, DISTANCES);
+    if (e == ZSLOW) return ART_BAD;
+    d = e >> 8 & 31; const u32 more = h & ((1u << d) - 1); h >>= d; st += d; ZFILL();
+    d = (e >> 16 & 0x7fff) + more;
+    if (d > (u32)(w - p_win)) return ART_BAD;
+    const u8 *f = w - d;
+    if (d < 4) { u32 k = d == 1 ? 3 : d; const u8 *g = f; for (; k && n; k--, n--) *w++ = *g++; }       /* now it is 4 bytes away or more, and still in step */
+    for (; n > 3; n -= 4, w += 4, f += 4) ((word *)w)->v = ((const word *)f)->v;
+    while (n--) *w++ = *f++;
+  }
+  z_w = w; ZOUT();
+  return ART_MORE;
+}
 static int png_step(void) {
-  static const u16 base[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
-  static const u16 back[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
-  static const u8 more[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
-  u32 s, d, n;
   if (ip > iend) return ART_BAD;                          /* cut off: used the zeros behind the end */
   if (p_state == P_HEAD) return png_head();
   if (p_state == P_BLOCK) {
@@ -215,7 +324,7 @@ static int png_step(void) {
     p_last = bits(1); const u32 type = bits(2);
     if (type == 3) return ART_BAD;
     if (type) { p_state = P_CODES; return lengths(type) ? ART_MORE : ART_BAD; }
-    bits(nb & 7); p_left = bits(16); bits(16); p_state = P_STORED;
+    bits(-z_st & 7); p_left = bits(16); bits(16); p_state = P_STORED;
     return ART_MORE;
   }
   u8 *w = p_win + w_at, *lim = p_win + w_row + p_row + 1;
@@ -225,21 +334,10 @@ static int png_step(void) {
   if (p_state == P_STORED) {
     for (; w < lim && p_left; p_left--) *w++ = bits(8);
     if (!p_left) p_state = P_BLOCK;
-  } else while (w < lim) {
-    if (nb < 15) FILL();
-    SYM(&s_lit, s);
-    if (s < 256) { *w++ = s; continue; }
-    if (s == 256) { p_state = P_BLOCK; break; }
-    if ((s -= 257) > 28) return ART_BAD;
-    n = base[s] + (more[s] ? bits(more[s]) : 0);
-    if (nb < 15) FILL();
-    SYM(&s_dist, d);
-    if (d > 29) return ART_BAD;
-    d = back[d] + (d > 3 ? bits((d >> 1) - 1) : 0);
-    if (d > (u32)(w - p_win)) return ART_BAD;
-    const u8 *f = w - d;
-    if (d >= 4) for (; n > 3; n -= 4, w += 4, f += 4) ((word *)w)->v = ((const word *)f)->v;
-    while (n--) *w++ = *f++;
+  } else {
+    z_w = w; z_lim = lim;
+    if (fast(inflate) != ART_MORE) return ART_BAD;
+    w = z_w;
   }
   w_at = w - p_win;
   while (w_at - w_row > p_row) {
@@ -251,107 +349,195 @@ static int png_step(void) {
 static u32 png_progress(void) { return p_state == P_HEAD ? 0 : p_y * 100 / p_h; }
 
 /* ---- JPEG. Each 8 x 8 block is decoded to only N x N pixels, N being 1, 2 or 4, which takes only its N x N lowest frequencies. */
+#define SKIP 10
 typedef struct { u16 fast[512]; u32 end[18]; int delta[17]; u8 sym[256]; } table;     /* 0: up to 9 bits in one look */
 static table s_tab[2][4];
+/* For frequencies that aren't needed: (zeros + 1) << 16 | bits of the code and its value. From 64 << 16 on the block is over, or, without
+ * bits, the code is too long for this table. */
+static u32 s_skip[4][1 << SKIP];
+static signed char s_value[4][1 << SKIP];       /* the value, if it is in the table's 10 bits as well. LONG: decode this one the long way */
+#define LONG -128
 static u16 s_quant[4][64];
-static struct { u32 id, h, v, tq, td, ta, n, bw, bh, stride, seen; int dc; u8 *pix; s16 *co; } s_c[3];
-static u16 s_cx[3][ART_SIDE][3];        /* s_x for each colour */
+static struct { u32 id, h, v, tq, td, ta, n, bw, bh, stride, seen; int dc; u8 *pix; s16 *co; s32 q[25]; } s_c[3];
+static u16 s_acc[3][ART_SIDE];          /* a row of the result being added up: brightness and two colours */
 static u32 s_nc, s_hm, s_vm, s_mw, s_mh, s_prog, s_ri, s_until;     /* colours, blocks per unit, units, restart interval */
 static u32 j_w, j_h;                    /* true size */
 static enum { J_MARK, J_SKIP, J_SCAN, J_PSCAN, J_SHOW } j_state;
 static u32 j_skip, j_x, j_y;
 static u32 z_ss, z_se, z_al, z_n, z_c[3]; static int z_run;         /* the current scan */
-static u32 jb; static int jn, j_mark;   /* bits read ahead, highest first; stopped at a marker */
-static const u8 zig[64] = {0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
-  35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
+static u32 jb, js; static int j_mark;   /* bits read ahead, highest first, and how many of the 32 are used up; stopped at a marker */
+/* Which frequency, in zigzag order, belongs where in a block of 1 x 1, 2 x 2 or 4 x 4 */
+static const u8 place[5][16] = {{0}, {0}, {0, 1, 2, 4}, {0}, {0, 1, 5, 6, 2, 4, 7, 13, 3, 8, 12, 17, 9, 11, 18, 24}};
+static u8 where[5][25];                 /* the other way round. 16: not needed */
+static u32 highest(u32 n) { return n == 1 ? 0 : n == 2 ? 4 : 24; }      /* the last frequency needed, in zigzag order */
 
 static void jpeg_open(void) {
   j_state = J_MARK; s_nc = s_ri = 0; j_y = 0;
-  memset(s_tab, 0, sizeof s_tab); memset(s_quant, 0, sizeof s_quant);
+  memset(s_tab, 0, sizeof s_tab); memset(s_quant, 0, sizeof s_quant); memset(s_acc, 0, sizeof s_acc);
+  u32 i, *k = (u32 *)s_skip; for (i = 0; i < 4 << SKIP; i++) k[i] = 64 << 16;
+  memset(s_value, LONG, sizeof s_value); memset(where, 16, sizeof where);
+  for (i = 0; i < 16; i++) { where[4][place[4][i]] = i; if (i < 4) where[2][place[2][i]] = i; }
+  where[1][0] = 0;
 }
-static void jfill(void) {
-  for (; jn <= 24; jn += 8) {
-    u32 c = 0;
-    if (!j_mark && ip < iend) {
-      c = *ip++;
-      if (c == 255) { if (ip < iend && !*ip) ip++; else ip--, j_mark = 1, c = 0; }
-    }
-    jb |= c << (24 - jn);
+/* The bit reader is w (bits), st (used up: refilled at 16, so a code and then its value always fit) and p (next byte), in registers.
+ * Bits of st above the lowest 5 are free for other uses. */
+#define OUT() (jb = w, js = st, ip = p)
+#define IN() (w = jb, st = js, p = ip)
+static __attribute__((noinline)) void jbyte(void) {         /* one byte, whatever it is. Nothing but zeros after a marker or the end */
+  u32 c = 0;
+  if (!j_mark && ip < iend) {
+    c = *ip++;
+    if (c == 255) { if (ip < iend && !*ip) ip++; else ip--, j_mark = 1, c = 0; }
   }
+  jb |= c << ((js - 8) & 31); js -= 8;
 }
-static u32 jbits(int n) { u32 v; if (!n) return 0; if (jn < n) jfill(); v = jb >> (32 - n); jb <<= n; jn -= n; return v; }
-static int value(int n) { const int v = jbits(n); return n && v < 1 << (n - 1) ? v - (1 << n) + 1 : v; }
-static u32 jslow(const table *t) {
+#define REFILL() while (st & 16) { u32 u_; \
+    if (!((unsigned long)p & 1) && (u_ = *(const u16 *)p, !(((u_ & 0x7f7f) + 0x0101) & u_ & 0x8080))) { w |= ((u_ >> 8 | u_ << 8) & 0xffff) << (st & 15); st -= 16; p += 2; }   /* two bytes, neither is 255 */ \
+    else { OUT(); jbyte(); IN(); } }
+#define USE(n) do { const u32 n_ = n; w <<= n_; st += n_; REFILL(); } while (0)
+static __attribute__((noinline)) u32 jslow(const table *t) {            /* size << 8 | symbol */
   u32 l = 10; const u32 c = jb >> 16;
   while (l < 17 && c >= t->end[l]) l++;
-  if (l > 16) { jb <<= 16; jn -= 16; return 0; }          /* no such code: damaged */
-  const u32 s = t->sym[((jb >> (32 - l)) + t->delta[l]) & 255];
-  jb <<= l; jn -= l;
-  return s;
+  if (l > 16) return 16 << 8;                             /* no such code: damaged */
+  return l << 8 | t->sym[((jb >> (32 - l)) + t->delta[l]) & 255];
 }
-static inline u32 jsym(const table *t) {
-  if (jn < 16) jfill();
-  const u32 e = t->fast[jb >> 23];
-  if (!e) return jslow(t);
-  jb <<= e >> 8; jn -= e >> 8;
-  return e & 255;
-}
+#define SYM(t, s) do { u32 e_ = (t)->fast[w >> 23]; if (!e_) { OUT(); e_ = jslow(t); } s = e_ & 255; USE(e_ >> 8); } while (0)
+#define VALUE(v, n) do { const u32 b_ = n; v = 0; if (b_) { v = w >> (32 - b_); if (!(w >> 31)) v -= (1 << b_) - 1; USE(b_); } } while (0)
 
-static void idct(const int *b, u32 n, u8 *o, u32 stride) {
-  static const s16 two[2][2] = {{2896, 2896}, {2896, -2896}};
-  static const s16 four[4][4] = {{2896, 3784, 2896, 1567}, {2896, 1567, -2896, -3784}, {2896, -1567, -2896, 3784}, {2896, -3784, 2896, -1567}};
-  const s16 *m = n == 2 ? two[0] : four[0]; int t[4][4], s; u32 x, y, u, any = 0;
-  for (u = 1; u < n * n; u++) any |= b[u];
-  if (!any) {
-    s = (b[0] >> 3) + 128; s = s < 0 ? 0 : s > 255 ? 255 : s;
-    for (y = 0; y < n; y++, o += stride) for (x = 0; x < n; x++) o[x] = s;
+/* The frequencies of a block from 1 to `high`: runs DO for each that isn't zero, with its place k and value v. Then skips the rest of
+ * the block, which takes most of the time. The frequency to come next is in the upper half of st: 64 is the end. */
+#define BLOCK(high, DO) do { \
+    st = (st & 31) | 1 << 16; \
+    while (st < ((high) + 1) << 16) { \
+      const u32 i_ = w >> (32 - SKIP); \
+      int v = value[i_]; \
+      if (v != LONG) { const u32 e_ = skip[i_]; st += e_; w <<= e_ & 31; REFILL(); } \
+      else { \
+        u32 s; SYM(t, s); \
+        if (!(s & 15) && s != 0xf0) { st = 64 << 16 | (st & 31); break; } \
+        st += ((s >> 4) + 1) << 16; s &= 15; VALUE(v, s); \
+      } \
+      const u32 k = (st >> 16) - 1; \
+      if (v && k <= (high)) { DO; } \
+    } \
+    if (st >= 64 << 16) st &= 31; else REST(); } while (0)
+/* Skips what is left of a block, from the frequency in st on */
+#define REST() do { \
+    for (;;) { \
+      const u32 e_ = skip[w >> (32 - SKIP)]; \
+      st += e_; w <<= e_ & 31; \
+      if (st < 64 << 16) { REFILL(); continue; } \
+      if (e_ & 31) { REFILL(); break; } \
+      st -= 64 << 16;                                     /* a long code, or one of those below */ \
+      u32 s; SYM(t, s); \
+      if (!(s & 15) && s != 0xf0) { if (s && s_prog) { s >>= 4; z_run = (1 << s) - 1 + (w >> (32 - s)); USE(s); } break; }   /* the next blocks are over as well */ \
+      st += ((s >> 4) + 1) << 16; s &= 15; \
+      if (s) USE(s); \
+      if (st >= 64 << 16) break; \
+    } \
+    st &= 31; } while (0)
+
+/* Quantisation with the constant factors of idct() built in, 12 bits of fraction */
+static void factors(void) {
+  u32 c, k, n;
+  for (c = 0; c < s_nc; c++) {
+    n = s_c[c].n; memset(s_c[c].q, 0, sizeof s_c[c].q);
+    for (k = 0; k < n * n; k++) s_c[c].q[place[n][k]] = s_quant[s_c[c].tq][place[n][k]] * (n < 4 || !(k & 5) ? 512 : (k & 5) == 5 ? 874 : 669);       /* 1/8, * 1.3066 for odd rows, and for odd columns */
+  }
+}
+static inline u32 clamp(int s) { return (u32)s > 255 ? s < 0 ? 0 : 255 : s; }
+#define HALF ((128 << 12) + 2048)
+static void idct(const int *b, u32 n, u8 *o, u32 stride) {              /* n: 2 or 4; b in zigzag order */
+  if (n == 2) {
+    const int d = b[0] + HALF, s = d + b[1], t = d - b[1], u = b[2] + b[4], v = b[2] - b[4];
+    o[0] = clamp((s + u) >> 12); o[1] = clamp((t + v) >> 12); o += stride; o[0] = clamp((s - u) >> 12); o[1] = clamp((t - v) >> 12);
     return;
   }
-  for (y = 0; y < n; y++) for (x = 0; x < n; x++) { for (s = u = 0; u < n; u++) s += b[y * n + u] * m[x * n + u]; t[y][x] = s >> 8; }
-  for (y = 0; y < n; y++, o += stride) for (x = 0; x < n; x++) {
-    for (s = u = 0; u < n; u++) s += t[u][x] * m[y * n + u];
-    s = (s >> 18) + 128; o[x] = s < 0 ? 0 : s > 255 ? 255 : s;
+  int *const t = (int *)SPAD + 25, i;
+#define FOUR(a, b, c, d, w, x, y, z) do { const int e0 = (a) + (c), e1 = (a) - (c), b_ = b, d_ = d, o0 = b_ + (d_ * 53 >> 7), o1 = (b_ * 53 >> 7) - d_;     /* 53/128: tan(pi/8) */ \
+    w = e0 + o0; x = e1 + o1; y = e1 - o1; z = e0 - o0; } while (0)
+  FOUR(b[0], b[2], b[3], b[9], t[0], t[4], t[8], t[12]); FOUR(b[1], b[4], b[8], b[11], t[1], t[5], t[9], t[13]);
+  FOUR(b[5], b[7], b[12], b[18], t[2], t[6], t[10], t[14]); FOUR(b[6], b[13], b[17], b[24], t[3], t[7], t[11], t[15]);
+  for (i = 0; i < 16; i += 4, o += stride) {
+    int w, x, y, z; FOUR(t[i] + HALF, t[i + 1], t[i + 2], t[i + 3], w, x, y, z);
+    *(u32 *)o = clamp(w >> 12) | clamp(x >> 12) << 8 | clamp(y >> 12) << 16 | clamp(z >> 12) << 24;
   }
 }
-static void block(u32 c, u8 *o) {       /* one block of a baseline JPEG */
-  int b[16], v; const table *t = &s_tab[1][s_c[c].ta]; const u16 *q = s_quant[s_c[c].tq]; const u32 n = s_c[c].n; u32 k, r, s, z;
-  for (k = 1; k < n * n; k++) b[k] = 0;
-  s_c[c].dc += value(jsym(&s_tab[0][s_c[c].td]) & 15);
-  b[0] = s_c[c].dc * q[0];
-  /* Most of the time goes here, so this is jsym() and value() with everything in registers */
-  u32 w = jb; int have = jn; const u8 *p = ip, *const end = iend;
-#define OUT() (jb = w, jn = have, ip = p)
-#define IN() (w = jb, have = jn, p = ip)
-#define ATLEAST16() if (have < 16) { while (have <= 24 && p < end && (r = *p) != 255) w |= r << (24 - have), have += 8, p++; if (have < 16) OUT(), jfill(), IN(); }
-  for (k = 1; k < 64; k++) {
-    ATLEAST16();
-    s = t->fast[w >> 23];
-    if (s) { r = s >> 8; w <<= r; have -= r; } else OUT(), s = jslow(t), IN();
-    r = s >> 4 & 15; s &= 15;
-    if (!s) { if (r < 15) break; k += 15; continue; }
-    k += r; z = zig[k & 63];
-    if (have < (int)s) ATLEAST16();
-    if ((z & 7) < n && z >> 3 < n) { v = w >> (32 - s); if (!(w >> 31)) v -= (1 << s) - 1; b[(z >> 3) * n + (z & 7)] = v * q[k & 63]; }
-    w <<= s; have -= s;
+static void flat(int b, u32 n, u8 *o, u32 stride) {
+  const u32 s = clamp((b + HALF) >> 12);
+  if (n == 1) *o = s;
+  else if (n == 2) *(u16 *)o = *(u16 *)(o + stride) = s * 0x101;
+  else { const u32 v = s * 0x1010101; *(u32 *)o = v; o += stride; *(u32 *)o = v; o += stride; *(u32 *)o = v; o += stride; *(u32 *)o = v; }
+}
+static void ready(void);
+static __attribute__((noinline)) int units(void) {          /* some units of a baseline JPEG, all in the same row */
+  u32 w, st, s, c, bx, by, some; const u8 *p; int v, *const b = SPAD;
+  IN();
+  for (some = 0; some < 8 && j_x < s_mw && (iend - p >= NEED || s_eof); some++, j_x++) {
+    if (s_ri || js == 32) { OUT(); ready(); IN(); }
+    for (c = 0; c < s_nc; c++) {
+      const table *const td = &s_tab[0][s_c[c].td], *const t = &s_tab[1][s_c[c].ta]; const u32 *const skip = s_skip[s_c[c].ta]; const signed char *const value = s_value[s_c[c].ta];
+      const u32 n = s_c[c].n, high = highest(n), wide = s_c[c].h, stride = s_c[c].stride; const s32 *const q = s_c[c].q;
+      u8 *row = s_c[c].pix + j_x * wide * n;
+      for (by = s_c[c].v; by; by--, row += stride * n) for (bx = 0; bx < wide; bx++) {
+        u8 *const o = row + bx * n; u32 any = 0;
+        if (p > iend) p = iend;                           /* a block reads less than PAD */
+        SYM(td, s); s &= 15; VALUE(v, s); v = s_c[c].dc += v;
+        const int dc = v * q[0];
+        if (n == 2) b[1] = b[2] = b[4] = 0; else if (n > 2) for (s = 1; s < 25; s++) b[s] = 0;
+        BLOCK(high, (b[k] = v * q[k], any = 1));
+        if (any) b[0] = dc, idct(b, n, o, stride); else flat(dc, n, o, stride);
+      }
+    }
+    if (p > iend) p = iend;
+    js = 0;
   }
   OUT();
-  idct(b, n, o, s_c[c].stride);
+  return ART_MORE;
 }
-static void unit_row(void) {            /* a row of units is in the pixel buffers: add it to the result */
-  const u32 n = s_vm * s_c[0].n, y0 = j_y * n; u32 y, i, k;
-  for (y = 0; y < n; y++) while (wanted(y0 + y)) {
-    const u8 *p[3]; for (i = 0; i < s_nc; i++) p[i] = s_c[i].pix + y * s_c[i].v * s_c[i].n / n * s_c[i].stride;
-    for (i = 0; i < s_w; i++) {
-      int l = 0, u = -384, v = -384;
-      for (k = 0; k < 3; k++) l += p[0][s_cx[0][i][k]];
-      u16 *s = s_sum[i];
-      if (s_nc == 1) { s[0] += l, s[1] += l, s[2] += l; continue; }
-      for (k = 0; k < 3; k++) u += p[1][s_cx[1][i][k]], v += p[2][s_cx[2][i][k]];
-      const int r = l + (v * 359 >> 8), g = l - ((u * 88 + v * 183) >> 8), b = l + (u * 454 >> 8);
-      s[0] += r < 0 ? 0 : r > 765 ? 765 : r; s[1] += g < 0 ? 0 : g > 765 ? 765 : g; s[2] += b < 0 ? 0 : b > 765 ? 765 : b;
-    }
-    added();
+/* A row of units is in the pixel buffers: add it to the result. Neighbouring samples are often in the same row, so count those first. */
+static u32 u_have[3];                   /* row of the buffer whose sums are in the scratchpad */
+static __attribute__((noinline)) void across(const u8 *p, u16 *to, u32 step) {      /* three samples for each pixel */
+  u32 at = step / 2, i;
+  for (i = 0; i < s_w; i++) { u32 s = p[at >> 16]; at += step; s += p[at >> 16]; at += step; s += p[at >> 16]; at += step; to[i] = s; }
+}
+static void add(u32 c, u32 row, u32 times) {
+  u16 *const sums = (u16 *)SPAD + c * ART_SIDE, *a = s_acc[c]; const u16 *s = sums, *const end = s + s_w;
+  if (u_have[c] != row) {
+    u_have[c] = row;
+    across(s_c[c].pix + row * s_c[c].stride, sums, (s_fw * s_c[c].h * s_c[c].n / (s_hm * s_c[0].n) << 16) / (3 * s_w));
   }
+  if (times == 1) for (; s < end; s++, a++) *a += *s;
+  else for (; s < end; s++, a++) *a += *s * times;
+}
+static void finish(void) {              /* a row of the result: from brightness and colours to red, green, blue */
+  static u16 row[ART_SIDE] __attribute__((aligned(4)));
+  u32 i;
+#define FIVE(x) ((u32)(x) > 2295 ? (x) < 0 ? 0 : 31 : (x) * 57 >> 12)
+  for (i = 0; i < s_w; i++) {
+    const int l = s_acc[0][i];
+    if (s_nc == 1) { row[i] = 0x8000 | FIVE(l) * 0x421; continue; }
+    const int u = s_acc[1][i] - 1152, v = s_acc[2][i] - 1152, r = l + (v * 359 >> 8), g = l - ((u * 88 + v * 183) >> 8), b = l + (u * 454 >> 8);
+    row[i] = 0x8000 | FIVE(r) | FIVE(g) << 5 | FIVE(b) << 10;
+  }
+  memset(s_acc, 0, sizeof s_acc);
+  art_row(s_out++, row, s_w);
+  s_rows = 0;
+}
+static void unit_row(void) {
+  const u32 n = s_vm * s_c[0].n, y0 = j_y * n; u32 y, c, now[3] = {0}, times[3] = {0};
+  for (c = 0; c < 3; c++) u_have[c] = ~0u;
+  for (y = 0; y < n; y++) while (wanted(y0 + y)) {
+    for (c = 0; c < s_nc; c++) {
+      const u32 row = y * s_c[c].v * s_c[c].n / n;
+      if (row != now[c]) { if (times[c]) add(c, now[c], times[c]); times[c] = 0; now[c] = row; }
+      times[c]++;
+    }
+    if (++s_rows < 3) continue;
+    for (c = 0; c < s_nc; c++) { if (times[c]) add(c, now[c], times[c]); times[c] = 0; }
+    finish();
+  }
+  for (c = 0; c < s_nc; c++) if (times[c]) add(c, now[c], times[c]);
 }
 
 static void *take(u32 n) { u8 *p = (u8 *)s_work + s_used; n = (n + 3) & ~3; if (n > sizeof s_work - s_used) return 0; s_used += n; return p; }
@@ -391,8 +577,6 @@ static int frame(const u8 *s, u32 len) {
   memset(s_work, 0, s_used);
   j_w = w; j_h = h;
   scale(w, h, (w * n + 7) / 8, (h * n + 7) / 8);
-  u32 c;
-  for (c = 0; c < s_nc; c++) for (i = 0; i < s_w; i++) for (k = 0; k < 3; k++) s_cx[c][i][k] = s_x[i][k] * s_c[c].h * s_c[c].n / (s_hm * n);
   return ART_MORE;
 }
 static int huffman(const u8 *s, u32 len) {
@@ -400,18 +584,26 @@ static int huffman(const u8 *s, u32 len) {
     table *t = &s_tab[*s >> 4 & 1][*s & 3]; const u8 *count = s + 1; u32 code = 0, l, i, k, j = 0, total = 0;
     for (l = 0; l < 16; l++) total += count[l];
     if (total > 256 || len < 17 + total) return ART_BAD;
+    const u32 to = *s & 3; u32 *const skip = *s >> 4 & 1 ? s_skip[to] : 0;
     memset(t, 0, sizeof *t); memcpy(t->sym, s + 17, total);
+    if (skip) { memset(s_value[to], LONG, sizeof s_value[to]); for (i = 0; i < 1 << SKIP; i++) skip[i] = 64 << 16; }
     for (l = 1; l < 17; l++, code <<= 1) {
       t->delta[l] = j - code;
-      for (i = 0; i < count[l - 1]; i++, code++, j++)
-        if (l <= 9) for (k = code << (9 - l); k < (code + 1) << (9 - l) && k < 512; k++) t->fast[k] = l << 8 | t->sym[j];
+      for (i = 0; i < count[l - 1]; i++, code++, j++) {
+        const u32 sym = t->sym[j], size = sym & 15; u32 all = l + size; if (!size && sym && sym != 0xf0) all = 99;       /* these are not in the table */
+        if (skip && l <= SKIP && all <= 16) for (k = code << (SKIP - l); k < (code + 1) << (SKIP - l) && k < 1 << SKIP; k++) {
+          const int v = size ? k >> (SKIP - all) & ((1 << size) - 1) : 0;
+          skip[k] = (size || sym >> 4 == 15 ? (sym >> 4) + 1 : 64) << 16 | all;
+          if (all <= SKIP && size < 8) s_value[to][k] = size && !(v >> (size - 1)) ? v - (1 << size) + 1 : v;
+        }
+        if (l <= 9) for (k = code << (9 - l); k < (code + 1) << (9 - l) && k < 512; k++) t->fast[k] = l << 8 | sym;
+      }
       t->end[l] = code << (16 - l);
     }
     s += 17 + total; len -= 17 + total;
   }
   return ART_MORE;
 }
-static u32 highest(u32 n) { return n == 1 ? 0 : n == 2 ? 4 : 24; }      /* the last frequency needed, in zigzag order */
 static int scan(const u8 *s, u32 len) {
   u32 i, c, use = 0;
   if (!s_nc || !len || !(z_n = *s) || z_n > s_nc || len < 4 + 2 * z_n) return ART_BAD;
@@ -422,9 +614,9 @@ static int scan(const u8 *s, u32 len) {
     if (highest(s_c[c].n) >= s[2 * (z_n - i)]) use = 1;             /* s[2 * (z_n - i)]: the first frequency of this scan */
   }
   z_ss = s[0]; z_se = s[1]; z_al = s[2] & 15;
-  jb = jn = j_mark = z_run = j_x = j_y = 0; s_until = s_ri;
+  jb = j_mark = z_run = j_x = j_y = 0; s_until = s_ri; js = 32;
   for (i = 0; i < s_nc; i++) s_c[i].dc = 0;
-  if (!s_prog) { j_state = J_SCAN; return z_n == s_nc ? ART_MORE : ART_BAD; }
+  if (!s_prog) { factors(); j_state = J_SCAN; return z_n == s_nc ? ART_MORE : ART_BAD; }
   if (z_ss > z_se || z_se > 63 || (z_ss ? z_n != 1 : z_se != 0) || z_al > 13) return ART_BAD;
   /* Later scans only refine values by a bit or two. Without them the picture is off by less than can be seen here. */
   j_state = use && !(s[2] >> 4) ? J_PSCAN : J_MARK;
@@ -432,8 +624,11 @@ static int scan(const u8 *s, u32 len) {
 }
 static int marker(void) {               /* find the next one, and read what follows it */
   const u8 *e = iend - 3; u32 m, len; int r = ART_MORE;
-  if (iend - ip < 4) return s_prog && s_nc && s_c[0].seen ? j_state = J_SHOW, j_y = 0, ART_MORE : ART_BAD;     /* cut off: show what there is */
-  while (ip < e && !(ip[0] == 255 && ip[1] && ip[1] != 255 && (ip[1] & 0xf8) != 0xd0)) ip++;
+  if (iend - ip < 4) return s_prog && s_nc && s_c[0].seen ? factors(), j_state = J_SHOW, j_y = 0, ART_MORE : ART_BAD;     /* cut off: show what there is */
+  for (;; ip++) {
+    while (!((unsigned long)ip & 3) && ip + 4 < e && !(((*(const u32 *)ip & 0x7f7f7f7f) + 0x01010101) & *(const u32 *)ip & 0x80808080)) ip += 4;       /* four bytes, none is 255 */
+    if (ip >= e || (ip[0] == 255 && ip[1] && ip[1] != 255 && (ip[1] & 0xf8) != 0xd0)) break;
+  }
   if (ip >= e || (!s_eof && iend - ip < NEED)) return ART_MORE;         /* the segment has to be in s_in as a whole */
   m = ip[1]; ip += 2;
   if (m == 0xd8 || m == 1) return ART_MORE;
@@ -463,31 +658,42 @@ static void restart(void) {             /* every s_ri units, decoding starts afr
   s_until = s_ri - 1;
   while (iend - ip >= 2 && !(ip[0] == 255 && (ip[1] & 0xf8) == 0xd0)) { if (ip[0] == 255 && ip[1] && ip[1] != 255) return; ip++; }
   if (iend - ip >= 2) ip += 2;
-  jb = jn = j_mark = z_run = 0;
+  jb = j_mark = z_run = 0; js = 32;
   for (i = 0; i < s_nc; i++) s_c[i].dc = 0;
 }
+static void ready(void) { restart(); if (js == 32) jbyte(), jbyte(), jbyte(); }
 static int pscan(void) {                /* a few units of a progressive scan that is needed */
   u32 c = z_c[0], i, a, b, k, u;
   const int one = z_n == 1;
   /* A scan of one colour leaves out blocks beyond the edge of the picture. */
   const u32 wide = one ? ((j_w * s_c[c].h + s_hm - 1) / s_hm + 7) / 8 : s_mw, high = one ? ((j_h * s_c[c].v + s_vm - 1) / s_vm + 7) / 8 : s_mh;
   for (u = 0; u < 8; u++) {
-    restart();
-    if (!z_ss) for (i = 0; i < z_n; i++) {
-      c = z_c[i]; const u32 h = one ? 1 : s_c[c].h, v = one ? 1 : s_c[c].v, sq = s_c[c].n * s_c[c].n;
-      for (a = 0; a < v; a++) for (b = 0; b < h; b++) {
-        s_c[c].dc += value(jsym(&s_tab[0][s_c[c].td]) & 15);
-        s_c[c].co[((j_y * v + a) * s_c[c].bw + j_x * h + b) * sq] = s_c[c].dc << z_al;
-      }
-    } else if (z_run) z_run--;
+    u32 w, st, s; const u8 *p; int v;
+    ready();
+    if (z_run) z_run--;
     else {
-      const table *t = &s_tab[1][s_c[c].ta]; const u32 n = s_c[c].n; s16 *co = s_c[c].co + (j_y * s_c[c].bw + j_x) * n * n;
-      for (k = z_ss; k <= z_se; k++) {
-        u32 r = jsym(t); const u32 s = r & 15; r >>= 4;
-        if (!s) { if (r < 15) { z_run = (1 << r) - 1 + jbits(r); break; } k += 15; continue; }
-        k += r; const int v = value(s) << z_al; const u32 z = zig[k & 63];
-        if ((z & 7) < n && z >> 3 < n) co[(z >> 3) * n + (z & 7)] = v;
+      IN();
+      if (p > iend) p = iend;
+      if (!z_ss) for (i = 0; i < z_n; i++) {
+        c = z_c[i]; const u32 h = one ? 1 : s_c[c].h, v_ = one ? 1 : s_c[c].v, sq = s_c[c].n * s_c[c].n; const table *const t = &s_tab[0][s_c[c].td];
+        for (a = 0; a < v_; a++) for (b = 0; b < h; b++) {
+          SYM(t, s); s &= 15; VALUE(v, s);
+          s_c[c].co[((j_y * v_ + a) * s_c[c].bw + j_x * h + b) * sq] = (s_c[c].dc += v) << z_al;
+        }
+      } else {
+        const table *const t = &s_tab[1][s_c[c].ta]; const u32 *const skip = s_skip[s_c[c].ta]; const u32 n = s_c[c].n, most = highest(n), high = most < z_se ? most : z_se, over = 63 - z_se;
+        const u8 *const at = where[n]; s16 *const co = s_c[c].co + (j_y * s_c[c].bw + j_x) * n * n;
+        for (k = z_ss; k <= high; k++) {
+          SYM(t, s); const u32 r = s >> 4; s &= 15;
+          if (!s) { if (r < 15) { if (r) { z_run = (1 << r) - 1 + (w >> (32 - r)); USE(r); } k = 64; break; } k += 15; continue; }
+          k += r;
+          if (k > high) { USE(s); k++; break; }
+          VALUE(v, s); if (at[k] < 16) co[at[k]] = v << z_al;
+        }
+        if (k <= z_se) { st = (st & 31) | (k + over) << 16; REST(); }           /* `over`: so that 64 is the end here too */
       }
+      if (p > iend) p = iend;
+      OUT();
     }
     if (++j_x < wide) continue;
     j_x = 0;
@@ -495,7 +701,7 @@ static int pscan(void) {                /* a few units of a progressive scan tha
     int all = 1;                        /* the scan is complete. Was it the last one we need? */
     for (i = 0; i < z_n; i++) if (z_se >= highest(s_c[z_c[i]].n)) s_c[z_c[i]].seen |= 2; else s_c[z_c[i]].seen |= 1;
     for (i = 0; i < s_nc; i++) if (!(s_c[i].seen & 2)) all = 0;
-    j_state = all ? J_SHOW : J_MARK; j_y = 0;
+    j_state = all ? J_SHOW : J_MARK; j_y = 0; if (all) factors();
     break;
   }
   return ART_MORE;
@@ -509,17 +715,22 @@ static int jpeg_step(void) {
     if (!j_skip || !k) j_state = J_MARK;
     return ART_MORE;
   }
-  if (j_state == J_PSCAN) return pscan();
+  if (j_state == J_PSCAN) return fast(pscan);
   if (j_state == J_SCAN) {
-    restart();
-    for (c = 0; c < s_nc; c++) for (a = 0; a < s_c[c].v; a++) for (b = 0; b < s_c[c].h; b++)
-      block(c, s_c[c].pix + (a * s_c[c].stride + j_x * s_c[c].h + b) * s_c[c].n);
-    if (++j_x < s_mw) return ART_MORE;
+    fast(units);
+    if (j_x < s_mw) return ART_MORE;
     j_x = 0;
-  } else for (c = 0; c < s_nc; c++) for (a = 0; a < s_c[c].v; a++) {    /* J_SHOW: a progressive JPEG has all it needs */
-    const u32 n = s_c[c].n, sq = n * n; const u16 *q = s_quant[s_c[c].tq]; const s16 *co = s_c[c].co + (j_y * s_c[c].v + a) * s_c[c].bw * sq; int t[16]; u32 qq[16];
-    for (k = 0; k < 64; k++) if ((zig[k] & 7) < n && zig[k] >> 3 < n) qq[(zig[k] >> 3) * n + (zig[k] & 7)] = q[k];
-    for (b = 0; b < s_c[c].bw; b++, co += sq) { for (i = 0; i < sq; i++) t[i] = co[i] * qq[i]; idct(t, n, s_c[c].pix + (a * s_c[c].stride + b) * n, s_c[c].stride); }
+  } else for (c = 0; c < s_nc; c++) {   /* J_SHOW: a progressive JPEG has all it needs */
+    const u32 n = s_c[c].n, sq = n * n; const u8 *const at = place[n]; const s32 *const q = s_c[c].q; int *const t = SPAD;
+    memset(t, 0, 25 * 4);
+    for (a = 0; a < s_c[c].v; a++) {
+      const s16 *co = s_c[c].co + (j_y * s_c[c].v + a) * s_c[c].bw * sq; u8 *o = s_c[c].pix + a * s_c[c].stride * n;
+      for (b = 0; b < s_c[c].bw; b++, co += sq, o += n) {
+        const int dc = co[0] * q[0]; u32 any = 0;
+        for (i = 1; i < sq; i++) if (co[i]) { any = at[i]; t[any] = co[i] * q[any]; }
+        if (any) { t[0] = dc; idct(t, n, o, s_c[c].stride); if (n == 2) t[1] = t[2] = t[4] = 0; else memset(t, 0, 25 * 4); } else flat(dc, n, o, s_c[c].stride);
+      }
+    }
   }
   unit_row();
   return ++j_y == s_mh ? ART_DONE : ART_MORE;

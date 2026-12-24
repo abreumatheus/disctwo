@@ -15,9 +15,11 @@ u8* memory();           // those SECTORS * 2048 bytes, for other uses while no f
 void poll();
 void hold(bool on);     // true: finish what the drive is doing and leave it alone; false: carry on
 bool held();
-// Lend the drive out while there is enough music in memory: read `count` sectors to dst. False if it is still busy with the last request.
-bool side(u32 lba, u32 count, void* dst);
-int sideDone(bool& ok);     // how many arrived, which can be fewer even if nothing is wrong; -1: not finished yet
+// Another part of the file at `lba`, for someone who can wait: `avail` bytes at `pos`, in one piece; null if none are here yet. Call it until
+// `end`; it is read while there is enough music in memory, in a part of that memory. Gives up everything before pos.
+const u8* spare(u32 lba, u32 pos, u32 end, u32& avail);
+void spareStop();           // no more of it
+bool spareFailed();         // it can't be read
 bool failed();          // the disc can't be read any more
 bool lidOpen();         // is or was open since the last look
 }  // namespace Stream

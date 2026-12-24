@@ -405,7 +405,7 @@ void App::frame() {
     }
     while (true) {
         turn();
-        Player::poll();
+        if (!Cover::busy()) Player::poll();
         Cover::show(Player::state() == Player::STOPPED ? nullptr : &Player::now());
         Cover::poll();
         if (Stream::lidOpen()) {

@@ -1,5 +1,6 @@
 /* Decodes a JPEG or PNG cover to at most ART_SIDE x ART_SIDE pixels, in small steps so that music can play meanwhile.
- * One picture at a time. Uses neither the GTE nor the scratchpad, which belong to the music decoders. */
+ * One picture at a time. Leaves the GTE alone. Overwrites the scratchpad, where the
+ * music decoders keep nothing between calls, and even has its stack there for a while. */
 #pragma once
 #include "rt.h"
 

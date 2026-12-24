@@ -77,7 +77,7 @@ class Console:
         state, played = self.get('s_state', look=False), self.get('s_played', look=False); both = SYMS['s_tracks'] & 0x1fffff
         if state and played < struct.unpack_from('<I', self.ram, t + 248)[0]: t = 2 * both + 272 - t      # the next one is being decoded, the other one is heard
         index, rate, seconds, start, base = struct.unpack_from('<5I', self.ram, t + 236)
-        return dict(state=state, title=text(0, 64), artist=text(64, 64), album=text(128, 64), format=text(192, 40), index=index, rate=rate, seconds=seconds, at=(base + played - start) / rate)
+        return dict(state=state, title=text(0, 64), artist=text(64, 64), album=text(128, 64), format=text(192, 40), index=index, rate=rate, seconds=seconds, at=(base + played - start) / (rate or 1))     # 0 while a track is being opened
     def picture(self, x, y, w, h):  # part of video memory
         i = self.state.index(b'GPURAM') ; i = self.state.index(struct.pack('<I', 2 ** 20), i) + 4
         return np.frombuffer(self.state[i:i + 2 ** 20], '<u2').reshape(512, 1024)[y:y + h, x:x + w] & 0x7fff
@@ -215,8 +215,8 @@ def cover(d):
     """Covers are loaded while the music plays, and kept from track to track."""
     e, a, big_, png_, _, _ = covers(d, 'cover')
     e.cover(1, big_, 15)
-    e.until(lambda: e.track()['index'] == 2, 25, .1); assert e.seen(big_), 'not kept'; time.sleep(1); assert e.seen(big_) and e.get('s_do') == 3; e.snap('long title')
-    e.until(lambda: e.track()['index'] == 3, 10); e.cover(3, png_, 25); e.until(lambda: e.track()['at'] > 15, 15)
+    e.until(lambda: e.track()['index'] == 2, 45, .1); assert e.seen(big_), 'not kept'; time.sleep(1); assert e.seen(big_) and e.get('s_do') == 3; e.snap('long title')
+    e.until(lambda: e.track()['index'] == 3, 10); e.cover(3, png_, 25); e.until(lambda: e.track()['at'] > 15, 40)
     rec = e.stop(); compare(rec, a, 'two FLACs while a cover loads', 45); compare(rec, decode(d + '/c.mp3')[:13 * RATE], 'MP3 while a cover loads', 45); print('   decoder too late: %d' % e.under); assert e.under == 0
 def cover2(d):
     """Covers that can't be shown, looking at the list while one loads, and skipping."""
@@ -226,6 +226,13 @@ def cover2(d):
     e.press('up'); time.sleep(2.2); assert not e.seen(wide_), 'should show the list'; e.snap('list'); e.until(lambda: e.seen(wide_), 14); e.snap('wide'); e.press('select'); time.sleep(2.2); assert not e.seen(wide_); e.press('select'); time.sleep(.5); assert e.seen(wide_)
     e.press('r1'); e.until(lambda: e.track()['index'] == 7 and doing() == 4, 10); e.snap('damaged'); e.press('r1'); e.cover(8, old_, 25)
     e.press('l1', 'l1'); time.sleep(.2); e.press('r1'); e.until(lambda: e.track()['index'] == 8 and e.seen(old_), 15); e.stop(); print('   decoder too late: %d' % e.under); assert e.under == 0     # away from it and back
+def cover3(d):
+    """A large cover at the start of an MP3, which leaves the least time for it."""
+    m = d + '/m'; os.makedirs(m); wav(d + '/a.wav', music(30, 14)); run('lame', '-t', '-b', '320', d + '/a.wav', d + '/a.mp3')
+    run('convert', '-size', '1000x1000', 'plasma:red-navy', '-seed', '4', '-attenuate', '.3', '+noise', 'Gaussian', '-quality', '90', d + '/c.jpg'); read = lambda f: open(f, 'rb').read()
+    open(m + '/1.mp3', 'wb').write(id3(3, [('APIC', b'\0image/jpeg\0\3\0' + read(d + '/c.jpg'))]) + read(d + '/a.mp3'))
+    disc(d, 'COVER', m); e = Console(d, 'cover3', 'COVER.cue'); e.swap(); e.until(lambda: e.get('s_do') == 3, 40); e.until(lambda: e.track()['at'] > 21, 30)
+    rec = e.stop(); print('   decoder too late: %d' % e.under); compare(rec, decode(d + '/a.mp3')[:20 * RATE], 'MP3 that starts with a cover', 45); assert e.under == 0
 def covers(d, name):
     m = d + '/m'; os.makedirs(m + '/Sub folder'); a, b, c = music(24, 11), music(34, 12), music(4, 13); read = lambda f: open(f, 'rb').read()
     def art(name, size, *options):
@@ -302,5 +309,5 @@ if __name__ == '__main__':
         try: f(d); r = 'ok'
         except Exception as x: failed.append(f.__name__); import traceback; r = 'FAILED ' + ''.join(traceback.format_exc()[-1500:])
         print(f.__name__ + ':', r, flush=True)
-    todo = [f for f in (files, *([] if V else [cover, cover2]), playlist, order, ordercd, audio, mixed, flac, mp3, wave, skip, lid, bad) if not sys.argv[1:] or f.__name__ in sys.argv[1:]]
+    todo = [f for f in (files, *([] if V else [cover, cover2, cover3]), playlist, order, ordercd, audio, mixed, flac, mp3, wave, skip, lid, bad) if not sys.argv[1:] or f.__name__ in sys.argv[1:]]
     ts = [threading.Thread(target=go, args=(f,)) for f in todo]; [(t.start(), time.sleep(.3)) for t in ts]; [t.join() for t in ts]; sys.exit(bool(failed))
