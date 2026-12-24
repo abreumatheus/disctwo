@@ -15,14 +15,17 @@ prompted. It automatically reads all 1024 frames twice. It does not use
 USB after launch, and its slot 2 driver rejects write requests.
 
 Photograph the result or the error including frame, SIO2 and reply codes.
-If both reads agree, compare the displayed CRC32 with the disctwo CRC32.
+If both reads agree, compare the card CRC32 with the one for your image in
+CRC32.TXT from the download. The disctwo CRC32 on the
+screen is for one image only: lite, SCPH-1001 v2.2, slot 2.
 Identical 64 KiB halves suggest mirrored storage but do not prove it.
 Power off at the result screen before removing the card.
 
 CARD2 - BACKUP ONLY
 
-1. Copy CARD2.ELF and WRITE.MCD to the root of a FAT32 USB drive. Connect
-   just this USB drive. Leave slot 2 empty while starting the PS2.
+1. Copy CARD2.ELF to the root of a FAT32 USB drive, and the image as
+   WRITE.MCD if you want to write one. Connect just this USB drive.
+   Leave slot 2 empty while starting the PS2.
 2. In wLaunchELF open mass:/CARD2.ELF. Leave Free McBoot in slot 1.
    Wait for the utility menu before inserting the PS1 card in slot 2.
    CARD2 checks mass:/WRITE.MCD before accessing the card. The menu
@@ -39,10 +42,10 @@ CARD2 - BACKUP ONLY
 
 WRITE OR RESTORE - REPLACES THE WHOLE PS1 CARD
 
-Repeat steps 1 and 2. WRITE.MCD holds the image that was
-chosen when this folder was built. For another console, copy a raw 128 KiB
-MCD file with a valid MC header to the USB root as WRITE.MCD. To restore
-a backup, use a COPY of its BACKUP.MCD as WRITE.MCD.
+Repeat steps 1 and 2. WRITE.MCD is the image to write. For disctwo, take
+the .mcr file for your console and rename it to WRITE.MCD. Any other raw
+128 KiB image with a valid MC header works too. To restore a backup,
+use a COPY of its BACKUP.MCD as WRITE.MCD.
 
 Press Square. The utility makes a fresh verified backup, then shows the
 old and new CRC32 values. Circle cancels. Only if the target and CRC are
