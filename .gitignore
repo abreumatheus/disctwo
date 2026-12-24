@@ -1,0 +1,12 @@
+build/
+__pycache__/
+.DS_Store
+
+# Design notes and plans, kept local: docs/ is the web page
+/notes/
+
+# Copyrighted files you may put here: Sony's licence data, a console BIOS, music
+/*.dat
+/*.bin
+/*.mp3
+/*.flac
