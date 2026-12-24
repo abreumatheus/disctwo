@@ -21,6 +21,7 @@ void finish();               // nothing more is coming: play what is left, then 
 u32 pushed();                // samples pushed since reset
 u32 played();                // samples heard since reset
 bool finished();             // everything has been played
+u32 ahead();                 // samples in sound RAM that are still to be heard, up to 2.5 seconds
 u32 rate();
 u32 underruns();             // how often the decoder was too late
 void cdAudio(bool on);       // route the drive's own audio output to the speakers

@@ -129,6 +129,8 @@ void Sound::pause(bool on) {
 }
 void Sound::poll() {
     clock();
+    // Too late: the voices are playing old data by now. See that before new data hides it.
+    if (s_running && s_played == s_written && s_played < s_pushed) stopVoices(), s_under++;
     convert();
     const u32 ready = s_written - s_played;
     if (s_running) {
@@ -150,6 +152,7 @@ void Sound::finish() {
 u32 Sound::pushed() { return s_pushed; }
 u32 Sound::played() { return s_played < s_pushed ? s_played : s_pushed; }
 bool Sound::finished() { return s_finish && !s_running && s_have < OUT_UNIT + 3 && s_played >= s_pushed; }
+u32 Sound::ahead() { return s_written - s_played; }
 u32 Sound::rate() { return s_rate; }
 u32 Sound::underruns() { return s_under; }
 void Sound::cdAudio(bool on) {
