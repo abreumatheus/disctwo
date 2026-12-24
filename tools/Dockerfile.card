@@ -1,0 +1,17 @@
+# Host tools for packing the PS-X EXE and writing raw PS1 card images.
+FROM debian:trixie-slim AS build
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git make g++ pkg-config zlib1g-dev
+WORKDIR /tools
+RUN git init -q support && cd support && git fetch -q --depth 1 https://github.com/pcsx-redux/support.git f264aa053095f949e4b16ae40a64dd6cff9ac04b && git checkout -q FETCH_HEAD \
+ && git submodule update -q --init --depth 1 --jobs 5 \
+ && make -s -j4 ps1-packer CPPFLAGS_Release=-O1 && strip ps1-packer
+# This revision copies the first 64 KiB over the rest of every card, which would silently truncate a player that is too big; mkcard.py copies and checks.
+RUN git init -q FreePSXBoot && cd FreePSXBoot && git fetch -q --depth 1 https://github.com/brad-lin/FreePSXBoot.git 1976b3cadf1289d92eafd4a7eaf006b29c333c12 && git checkout -q FETCH_HEAD \
+ && sed -i "s/if (payloadOffset + payload.size() <= out.size() .*/if (false) {/" builder/builder.cc && grep -q "if (false) {" builder/builder.cc \
+ && make -C builder CXX="g++ -include cstring"
+RUN cd support/src/supportpsx && sed -sn '2,/^\*\//p' ps1-packer.cc n2e-d.h | sed '/^\*\//d' > /tools/packer.txt
+
+FROM debian:trixie-slim
+COPY --from=build /tools/support/ps1-packer /tools/FreePSXBoot/builder/builder /usr/local/bin/
+COPY --from=build /tools/FreePSXBoot/LICENSE /licenses/FreePSXBoot.txt
+COPY --from=build /tools/packer.txt /licenses/packer.txt
