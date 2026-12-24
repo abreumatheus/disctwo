@@ -368,7 +368,8 @@ void App::draw() {
     text(LEFT, 18, NAME, ACCENT);
     if (m_disc != READY || !s_list.count) {
         text(LEFT, 88, m_disc == READING ? "Reading the disc..." : m_disc == NO_DISC ? "No disc that I can read." : "Please insert disc 2", TEXT);
-        if (m_disc != READING) text(LEFT, 104, "Open the lid and swap in a disc with", DIM), text(LEFT, 116, FILES " files, or an audio", DIM), text(LEFT, 128, "CD, and close it again.", DIM);
+        if (m_disc == READING) text(LEFT, 104, "Open lid to stop", DIM);
+        else text(LEFT, 104, "Open the lid and swap in a disc with", DIM), text(LEFT, 116, FILES " files, or an audio", DIM), text(LEFT, 128, "CD, and close it again.", DIM);
         return;
     }
     right(18, Catalog::label, DIM);
