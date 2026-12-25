@@ -9,7 +9,7 @@ or a boot CD, then swap in your music. If your files have covers in their tags, 
 
 ## What it does
 
-- Plays 16-bit FLAC, MP3 up to 320 kbps (CBR or VBR), 16-bit WAV and audio CDs. Files can be up to 48 kHz.
+- Plays 16-bit FLAC, MP3 up to 320 kbps (CBR or VBR, stereo or mono), 16-bit WAV and audio CDs. Files can be 8 to 48 kHz.
 - No gaps between tracks.
 - 16-bit stereo out of a sound chip whose voices only play 4-bit samples. [Here is how](#how-16-bit-sound-comes-out).
 - Cover art: JPEG up to 1500 x 1500 and PNG up to 1000 x 1000.
@@ -204,6 +204,9 @@ How much of the console's CPU time each decoder takes:
 | FLAC 16/44.1 stereo, `gflac` (GTE + assembly) | 16% | 18% |
 | Same FLAC, `dr_flac` (plain C) | 65% | 93% |
 | MP3 320k stereo 44.1 kHz, `gmp3` (GTE + assembly) | 60% | 68% |
+| MP3 320k mono 44.1 kHz | 32% | 36% |
+| MP3 128k stereo 22.05 kHz | 29% | 33% |
+| MP3 64k mono 22.05 kHz | 16% | 18% |
 | Sound output, needed on top of either | 7% | 8% |
 
 The numbers come from `tools/sim.c`, a PS1 timing simulator written for this project.
@@ -215,7 +218,7 @@ The numbers come from `tools/sim.c`, a PS1 timing simulator written for this pro
     ./build.sh test-unlock              # host checks for the drive command sequence
     ./build.sh && ./run.sh               # build/bench/bench.exe, then simulate it
     tests/mp3.sh ; tests/mp3-stress.sh   # MP3 accuracy against ffmpeg
-    tests/mp3-broken.sh                  # damaged and mid-stream MP3 data; needs tests/mp3.sh first
+    tests/mp3-broken.sh                  # damaged and mid-stream MP3 data; needs both of the above first
     tests/flac.sh                        # FLAC: 11 ffmpeg encodes + 7 random files, all must be bit-exact
     tests/art.sh                         # covers: generated JPEGs and PNGs against ImageMagick, and damaged ones; needs disctwo-emu, see below
 
@@ -273,7 +276,7 @@ Audio CDs take the chip's direct input instead, untouched.
 - FLAC prediction orders above 12 are decoded correctly but in C, far too slowly to play (order 32: about 320%).
   They are outside the FLAC streamable subset; ffmpeg's compression levels 11-12 can produce them, normal `flac` settings do not.
 - FLAC with a loud, sustained left = -right signal also falls back to C: 67% average, 72% worst.
-- MP3: MPEG-1 stereo or joint stereo only (32, 44.1 or 48 kHz). Mono, MPEG-2 rates, mixed blocks and intensity stereo return `GMP3_UNSUPPORTED`.
+- MP3: mixed blocks return `GMP3_UNSUPPORTED`.
 - WAV: 16-bit PCM only.
 - Files of a kind that can't be played are skipped with a message.
 - Seeking uses the average data rate: exact for constant-rate MP3s and WAVs, a little off in FLACs, and the clock is a little off after

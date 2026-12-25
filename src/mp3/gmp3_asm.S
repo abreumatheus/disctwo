@@ -998,6 +998,7 @@ FUNC gmp3_dct32
 /* ------------------------------------------------------------------------------------------
  * void gmp3_poly(u32 *wl, u32 *wr, const u32 *coef, s16 *out1, s16 *out2)
  * 16-tap synthesis window for output samples j and 32-j of all 18 time slots, both channels.
+ * wl == wr: mono, computed once and stored twice.
  * The row's history is copied to scratchpad once; six matrices (three per pass) cover the 16 taps.
  * Each history word holds A(age 2x) low and B(age 2x+1) high.
  * ------------------------------------------------------------------------------------------ */
@@ -1088,13 +1089,16 @@ FUNC gmp3_dct32
     sw    t3, -16(t1)
     sw    t4, -12(t1)
 .endm
-.macro CLIPSTORE r, tmp, off, ptr, id       /* r >>= 14, clamp only when needed */
+.macro CLIPSTORE r, tmp, off, ptr, id, mono=0      /* r >>= 14, clamp only when needed */
     sra   \r, \r, 14
     addu  \tmp, \r, t9
     srl   \tmp, \tmp, 16
     bnez  \tmp, 8\id\()f
     sh    \r, \off(\ptr)
 9\id:
+.if \mono
+    sh    \r, \off+2(\ptr)
+.endif
 .endm
 .macro CLIPFIX r, off, ptr, id
 8\id: sra \r, \r, 31
@@ -1102,7 +1106,7 @@ FUNC gmp3_dct32
     b     9\id\()b
     sh    \r, \off(\ptr)
 .endm
-.macro PASS2 src, off, ch                   /* B6 with x=3, A7 with x=4, B7 */
+.macro PASS2 src, off, ch, mono=0                   /* B6 with x=3, A7 with x=4, B7 */
     addiu t0, gp, \src+56
     addiu t1, gp, PPS+\off
     li    t2, 17
@@ -1141,8 +1145,8 @@ FUNC gmp3_dct32
     mfc2  t6, MAC2
     addu  t3, t3, t5
     addu  t4, t4, t6
-    CLIPSTORE t3, t5, \ch*2-128, t7, 1
-    CLIPSTORE t4, t6, \ch*2-128, t8, 2
+    CLIPSTORE t3, t5, \ch*2-128, t7, 1, \mono
+    CLIPSTORE t4, t6, \ch*2-128, t8, 2, \mono
     bnez  t2, 1b
     addiu t2, t2, -1
     b     3f
@@ -1157,21 +1161,33 @@ FUNC gmp3_poly
     lw    v0, 24(sp)
     lui   gp, 0x1f80
     HCOPY a0, PW
+    beq   a0, a1, 4f
+    nop
     HCOPY a1, PW+PCH
+4:
     LDMAT 0, a2, 0, 3
     LDMAT 1, a2, 12, 3
     LDMAT 2, a2, 24, 3
     lw    t7, 72(a2)                        /* rounding terms */
     lw    t8, 76(a2)
     PASS1 PW, 0
+    beq   a0, a1, 4f
+    nop
     PASS1 PW+PCH, 8
+4:
     LDMAT 0, a2, 36, 3
     LDMAT 1, a2, 48, 3
     LDMAT 2, a2, 60, 3
     li    t9, 0x8000
     mtc2  zero, XY2
+    beq   a0, a1, 4f
+    nop
     PASS2 PW, 0, 0
     PASS2 PW+PCH, 8, 1
+    b     5f
+    nop
+4:  PASS2 PW, 0, 0, 1
+5:
     lw    gp, 0(sp)
     jr    ra
     addiu sp, sp, 8

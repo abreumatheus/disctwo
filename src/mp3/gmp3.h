@@ -1,12 +1,12 @@
-/* gmp3 - MPEG-1 Layer III stereo decoder for the PS1, synthesis on the GTE.
- * ponytail: no mono, MPEG-2 rates, mixed blocks or intensity stereo (LAME does not emit the last two);
- * those frames return GMP3_UNSUPPORTED. minimp3 has the missing pieces if such files ever matter. */
+/* gmp3 - MPEG-1, 2 and 2.5 Layer III decoder for the PS1, synthesis on the GTE.
+ * ponytail: no mixed blocks or intensity stereo (LAME does not emit them); those frames return GMP3_UNSUPPORTED.
+ * minimp3 has the missing pieces if such files ever matter. */
 #ifndef GMP3_H
 #define GMP3_H
 #include "rt.h"
 enum { GMP3_OK = 0, GMP3_END = 1, GMP3_SKIP = 2, GMP3_BAD = -1, GMP3_UNSUPPORTED = -2 };
 typedef struct {
-  int rate;
+  int rate, samples;                 /* of the last frame: samples is 1152, or 576 below 32 kHz */
   u8 hdr[4];                         /* previous frame header */
   u8 ist[2][40];                     /* scalefactors the second granule may reuse */
   int main_len; u8 main[511 + 1441 + 7]; /* main data: up to 511 bytes from earlier frames plus this one's */
@@ -21,6 +21,6 @@ typedef struct {
   u32 retries, clamps;               /* how often the rescale-and-retry / clamping fallbacks ran */
 } gmp3;
 void gmp3_init(gmp3 *d);
-/* Decode one frame into 1152 stereo pairs. *used = input bytes consumed. */
+/* Decode one frame into d->samples stereo pairs, also when it is mono. *used = input bytes consumed. */
 int gmp3_frame(gmp3 *d, const u8 *in, int len, s16 *pcm, int *used);
 #endif

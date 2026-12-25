@@ -8,3 +8,4 @@ print("offset %d, %d samples, SNR %.1f dB, error rms %.2f LSB, max %d"%(off,n,sn
 seg=[snr(b[i:i+1152],d[i:i+1152]) for i in range(0,n-1152,1152)]; print("per-frame SNR min %.1f median %.1f"%(min(seg),np.median(seg)))
 F=lambda x:(abs(np.fft.rfft(x[:n//2048*2048,0].reshape(-1,2048)*np.hanning(2048)))**2).mean(0)
 B,D=F(b),F(d); print("SNR by band (kHz):",' '.join("%g-%g:%.0f"%(l,h,10*np.log10(B[int(l/22.05*1024):int(h/22.05*1024)].sum()/D[int(l/22.05*1024):int(h/22.05*1024)].sum())) for l,h in ((.05,.7),(.7,1.4),(1.4,2.8),(2.8,5.5),(5.5,11),(11,16),(16,19.5))))
+assert snr(b,d)>55,'sound differs'

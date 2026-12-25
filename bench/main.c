@@ -85,7 +85,7 @@ static void bench_gmp3(void) {
     if (e) err = e;
     if (!used) break;
     if (e) continue;                         /* damaged frame: drop it and go on */
-    rate = d->rate; account(1152, t);
+    rate = d->rate; account(d->samples, t);
   }
   report("MP3 (GTE + assembly)", err, EXPECT_GMP3);
 #ifdef DUMP

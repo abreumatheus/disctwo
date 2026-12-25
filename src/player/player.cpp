@@ -116,27 +116,29 @@ u32 readId3() {
 }
 
 const char* openMp3() {
-    static const u16 rates[3] = {44100, 48000, 32000}, kbps[15] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
+    static const u16 rates[3] = {44100, 48000, 32000}, all[2][15] = {{0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160}, {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320}};
     const u32 from = readId3();
     const u8* p;
     for (s_pos = from;; s_pos++) {
         if (s_pos > from + 65536 || !(p = need(s_pos, 4))) return "Not a playable MP3 file";
-        if (p[0] == 0xff && (p[1] & 0xe6) == 0xe2 && (p[2] >> 4) % 15 && (p[2] & 12) != 12) break;
+        if (p[0] == 0xff && (p[1] & 0xe6) == 0xe2 && (p[1] & 0x18) != 8 && (p[2] >> 4) % 15 && (p[2] & 12) != 12) break;
     }
-    if ((p[1] & 0x18) != 0x18) return "Low sample rate MP3s can't be played";
-    if (p[3] >> 6 == 3) return "Mono MP3s can't be played";
-    s_t->rate = rates[p[2] >> 2 & 3];
+    const bool mpeg1 = p[1] & 8, mono = p[3] >> 6 == 3;              // the others, MPEG-2 and 2.5, have half and a quarter of its sample rates
+    const u16* const kbps = all[mpeg1];
+    const u32 size = mpeg1 ? 1152 : 576, tag = 4 + (mpeg1 ? mono ? 17 : 32 : mono ? 9 : 17);
+    s_t->rate = rates[p[2] >> 2 & 3] >> (mpeg1 ? 0 : p[1] & 16 ? 1 : 2);
     u32 rate = kbps[p[2] >> 4], samples = 0;
-    const u32 frame = 144000 * rate / s_t->rate + (p[2] >> 1 & 1);
+    const u32 frame = size * 125 * rate / s_t->rate + (p[2] >> 1 & 1);
     s_audio = s_pos;
     // The first frame often holds no sound but information about the file, which includes how many samples the encoder added.
-    if ((p = need(s_pos, 192)) && (!memcmp(p + 36, "Xing", 4) || !memcmp(p + 36, "Info", 4))) {
-        const u8* q = p + 44;
-        const bool vbr = p[36] == 'X';
-        if (p[43] & 1) samples = be32(q) * 1152, q += 4;
-        if (p[43] & 2) q += 4;
-        if (p[43] & 4) q += 100;
-        if (p[43] & 8) q += 4;
+    if ((p = need(s_pos, 192)) && (!memcmp(p += tag, "Xing", 4) || !memcmp(p, "Info", 4))) {
+        const u8* q = p + 8;
+        const bool vbr = *p == 'X';
+        const u8 has = p[7];
+        if (has & 1) samples = be32(q) * size, q += 4;
+        if (has & 2) q += 4;
+        if (has & 4) q += 100;
+        if (has & 8) q += 4;
         const u32 before = q[21] << 4 | q[22] >> 4, after = (q[22] & 15) << 8 | q[23];
         if (samples && q[0] == 'L' && samples > before + after) s_skip = before + 529, s_left = samples -= before + after;
         s_pos = s_audio += frame;
@@ -236,7 +238,7 @@ int decodeMp3(u32* out) {
     }
     if (!used) return END;
     s_pos += used;
-    if (r == GMP3_OK) return s_bad = 0, 1152;
+    if (r == GMP3_OK) return s_bad = 0, s_mem.mp3.samples;
     if (r == GMP3_SKIP) return 0;                   // needs data from before the point we started at
     return ++s_bad > 100 ? END : 0;
 }
@@ -470,7 +472,7 @@ void Player::seek(int seconds) {
     // real time, VBR MP3s show a time that is slightly wrong. Seek tables would fix that.
     if (s_t->type == Entry::WAV) s_pos = s_audio + to * s_t->rate * 2 * s_channels;
     else {
-        const int by = (to * 100 - int(decoded / (s_t->rate / 100))) * int((s_size - s_audio) / s_t->seconds / 100);     // in 1/100 s
+        const int by = (to * 100 - int(decoded / s_t->rate * 100 + decoded % s_t->rate * 100 / s_t->rate)) * int((s_size - s_audio) / s_t->seconds / 100);     // in 1/100 s
         s_pos = by < 0 && s_pos - s_audio < u32(-by) ? s_audio : s_pos + by;
     }
     if (s_t->type == Entry::MP3) gmp3_init(&s_mem.mp3);

@@ -251,6 +251,22 @@ def covers(d, name):
     open(m + '/7.mp3', 'wb').write(id3(3, [('APIC', pic(big)[:100] + bytes(5000))]) + short); open(m + '/8.mp3', 'wb').write(id3(2, [('PIC', b'\0JPG\3\0' + read(old)), ('TT2', b'\0Eighth')]) + mp3)
     wav(m + '/Sub folder/inside.wav', c); disc(d, 'COVERS', m); e = Console(d, name, 'COVERS.cue'); e.swap(); return e, a, big_, png_, wide_, old_
 
+def low(d):
+    """MP3s in mono and with low sample rates: how long they are, how they sound, and jumping around in one."""
+    m = d + '/m'; os.mkdir(m); x = music(40, 21)
+    wav(d + '/a.wav', x[:6 * RATE]); wav(d + '/b.wav', x[6 * RATE:12 * RATE]); wav(d + '/c.wav', x)
+    for f, o in (('1', '-m m -b 128'), ('2', '-m m -b 160'), ('3', '-m m -b 64 --resample 22.05'), ('4', '-m j -V 4 --resample 22.05'), ('5', '-m m -b 24 --resample 11.025')):
+        run('lame', *o.split(), d + '/%s.wav' % {'1': 'a', '2': 'b', '3': 'a', '4': 'b', '5': 'c'}[f], f'{m}/{f}.mp3')
+    def pcm(f): return np.frombuffer(subprocess.run(['ffmpeg', '-v', 'error', '-i', f'{m}/{f}.mp3', '-af', 'pan=stereo|c0=c0|c1=' + ('c1' if f == '4' else 'c0'), '-ar', str(RATE), '-f', 's16le', '-'], check=True, capture_output=True).stdout, '<i2').reshape(-1, 2)
+    disc(d, 'LOW', m); e = Console(d, 'low', 'LOW.cue'); e.swap(); seen = {}
+    def look():
+        t = e.track(); seen.setdefault(t['index'], (t['rate'], t['seconds'], t['format'])); return t['index'] == 4 and t['at'] > 1
+    e.until(look, 60); e.snap('playing'); print('  ', seen); assert [seen[i][:2] for i in range(5)] == [(44100, 6), (44100, 6), (22050, 6), (22050, 6), (11025, 40)], seen
+    p = e.track()['at']; e.press('r2', 'r2'); time.sleep(3); t = e.track(); rec = e.stop(); tail, long = rec[-RATE:, 0], pcm('5')[:, 0].astype(float); n = 1 << 22
+    c = np.abs(np.fft.irfft(np.fft.rfft(long, n) * np.conj(np.fft.rfft(tail, n)), n))[:len(long)]; at = c.argmax() / RATE + 1; print('   after two jumps: screen says %.1f s, heard about %.1f s, wanted %.1f s, clear %.0fx' % (t['at'], at, p + 23.5, c.max() / np.median(c)))
+    at_ = [compare(rec, np.concatenate([pcm('1'), pcm('2')]), 'two mono MP3s without a gap', 45), compare(rec, pcm('3'), '22 kHz mono MP3', 10), compare(rec, pcm('4'), '22 kHz stereo VBR MP3', 10)]
+    assert at_ == sorted(at_) and e.under == 0 and abs(t['at'] - at) < 1.2 and abs(at - p - 23.5) < 3.5 and c.max() > 10 * np.median(c)
+
 def playlist(d):
     """playlist.m3u sets the order, whatever wrote it; then a disc without one, with its music further down."""
     m = d + '/m'; os.makedirs(m + '/Album One'); os.makedirs(m + '/\u00c1lbum'); x = [music(5, s) for s in range(30, 35)]; long = 'long name ' * 12
@@ -310,5 +326,5 @@ if __name__ == '__main__':
         try: f(d); r = 'ok'
         except Exception as x: failed.append(f.__name__); import traceback; r = 'FAILED ' + ''.join(traceback.format_exc()[-1500:])
         print(f.__name__ + ':', r, flush=True)
-    todo = [f for f in (files, *([] if V else [cover, cover2, cover3]), playlist, order, ordercd, audio, mixed, flac, mp3, wave, skip, lid, bad) if not sys.argv[1:] or f.__name__ in sys.argv[1:]]
+    todo = [f for f in (files, *([] if V else [cover, cover2, cover3]), low, playlist, order, ordercd, audio, mixed, flac, mp3, wave, skip, lid, bad) if not sys.argv[1:] or f.__name__ in sys.argv[1:]]
     ts = [threading.Thread(target=go, args=(f,)) for f in todo]; [(t.start(), time.sleep(.3)) for t in ts]; [t.join() for t in ts]; sys.exit(bool(failed))

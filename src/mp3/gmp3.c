@@ -96,11 +96,18 @@ static void gain(struct seg *s, int g) {   /* g in quarter-octave steps of atten
 }
 
 /* Scalefactors as integers. Third-party: adapted from minimp3's L3_decode_scalefactors (CC0-1.0), both tables
- * included; MPEG-1 only and without the float output. */
-static void scalefactors(const L3_gr_info_t *g, u8 *ist, bs_t *bs, u8 *scf) {
-  static const u8 parts[2][4] = { { 6, 5, 5, 5 }, { 9, 9, 6, 12 } }, sizes[16] = { 0,1,2,3, 12,5,6,7, 9,10,11,13, 14,15,18,19 };
-  int s = sizes[g->scalefac_compress]; u8 size[4]; size[0] = size[1] = s >> 2; size[2] = size[3] = s & 3;
-  L3_read_scalefactors(scf, ist, size, parts[g->block_type == 2], bs, g->scfsi);
+ * included; without intensity stereo and the float output. */
+static void scalefactors(const L3_gr_info_t *g, u8 *ist, bs_t *bs, u8 *scf, int mpeg1) {
+  static const u8 parts[4][2][4] = { { { 6, 5, 5, 5 }, { 9, 9, 6, 12 } }, { { 6, 5, 5, 5 }, { 9, 9, 9, 9 } }, { { 6, 5, 7, 3 }, { 9, 9, 12, 6 } }, { { 11, 10, 0, 0 }, { 18, 18, 0, 0 } } };
+  static const u8 sizes[16] = { 0,1,2,3, 12,5,6,7, 9,10,11,13, 14,15,18,19 }, mod[3][4] = { { 5, 5, 4, 4 }, { 5, 5, 4, 1 }, { 4, 3, 1, 1 } };
+  int s = g->scalefac_compress, k = 0, i; u8 size[4];
+  if (mpeg1) s = sizes[s], size[0] = size[1] = s >> 2, size[2] = size[3] = s & 3;
+  else {                                   /* 400 + 100 + 12 combinations of the four sizes */
+    if (s >= 500) s -= 500, k = 2; else if (s >= 400) s -= 400, k = 1;
+    for (i = 3; i >= 0; i--) size[i] = s % mod[k][i], s /= mod[k][i];
+    k++;
+  }
+  L3_read_scalefactors(scf, ist, size, parts[k][g->block_type == 2], bs, mpeg1 ? g->scfsi : 0);
 }
 
 /* Huffman-decode and dequantise one granule/channel. Returns end of nonzero data, or < 0. */
@@ -227,14 +234,14 @@ static int pick_scale(u32 mag) { int s = QD - (32 - clz(mag) - HEADROOM_BITS); r
 
 int gmp3_frame(gmp3 *d, const u8 *in, int len, s16 *pcm, int *used) {
   static s16 waste[18 * 64];
-  L3_gr_info_t gi[4]; bs_t bs; u8 scf[40]; const u8 *p; int off = 0, size, begin, keep, late, ms, n, gr, ch, i, j;
+  L3_gr_info_t gi[4]; bs_t bs; u8 scf[40]; const u8 *p; int off = 0, size, begin, keep, late, ms, n, gr, ch, i, j, channels, mpeg1;
   *used = 0;
-  if (len < 40) return GMP3_END;
+  if (len < 24) return GMP3_END;             /* the smallest frame: 8 kbps at 24 kHz */
   if (!hdr_valid(d->hdr) || !hdr_compare(d->hdr, in)) { int ff = 0; off = mp3d_find_frame(in, len, &ff, &size); if (!size) return GMP3_END; }
   p = in + off; len -= off;
-  if (HDR_GET_LAYER(p) != 1 || !HDR_TEST_MPEG1(p) || HDR_IS_MONO(p) || HDR_IS_FREE_FORMAT(p)) return GMP3_UNSUPPORTED;
+  if (HDR_GET_LAYER(p) != 1 || HDR_IS_FREE_FORMAT(p)) return GMP3_UNSUPPORTED;
   size = hdr_frame_bytes(p, 0) + hdr_padding(p); if (size > len) return GMP3_END;
-  *used = off + size; memcpy(d->hdr, p, 4); d->rate = hdr_sample_rate_hz(p); ms = HDR_IS_MS_STEREO(p);
+  *used = off + size; memcpy(d->hdr, p, 4); d->rate = hdr_sample_rate_hz(p); d->samples = hdr_frame_samples(p); ms = HDR_IS_MS_STEREO(p); channels = 2 - HDR_IS_MONO(p); mpeg1 = !!HDR_TEST_MPEG1(p);
   bs_init(&bs, p + 4, size - 4); if (HDR_IS_CRC(p)) get_bits(&bs, 16);
   if ((begin = L3_read_side_info(&bs, gi, p)) < 0) { d->main_len = 0; return GMP3_BAD; }
   p += 4 + bs.pos / 8; size -= 4 + bs.pos / 8;
@@ -245,14 +252,14 @@ int gmp3_frame(gmp3 *d, const u8 *in, int len, s16 *pcm, int *used) {
   if (late) return GMP3_SKIP;
   bs_init(&bs, d->main, d->main_len); p = in + off;
 
-  for (gr = 0; gr < 2; gr++) {
-    int nz[2], scale[2]; u32 mag[2]; const L3_gr_info_t *g = gi + 2 * gr;
+  for (gr = 0; gr <= mpeg1; gr++) {
+    int nz[2], scale[2]; u32 mag[2]; const L3_gr_info_t *g = gi + channels * gr;
     for (i = 0; i < 16; i++) SPAD[i] = gmp3_pow43[i];
     for (i = 0; i < 24; i++) SPAD[16 + i] = gmp3_dct[i];
-    for (ch = 0; ch < 2; ch++) {
+    for (ch = 0; ch < channels; ch++) {
       int end = bs.pos + g[ch].part_23_length;
       if (g[ch].mixed_block_flag && g[ch].block_type == 2 || HDR_GET_STEREO_MODE(p) == MODE_JOINT_STEREO && HDR_TEST_I_STEREO(p)) return GMP3_UNSUPPORTED;
-      scalefactors(&g[ch], d->ist[ch], &bs, scf);
+      scalefactors(&g[ch], d->ist[ch], &bs, scf, mpeg1);
       if (bs.pos > end || end > bs.limit) return GMP3_BAD;
       if ((nz[ch] = spectrum(d, &g[ch], scf, ms, d->main + (bs.pos >> 3), bs.pos & 7, end - bs.pos, ch, &mag[ch])) < 0) return GMP3_BAD;
       bs.pos = end;
@@ -262,10 +269,10 @@ int gmp3_frame(gmp3 *d, const u8 *in, int len, s16 *pcm, int *used) {
       for (ch = 0; ch < 2; ch++) for (i = nz[ch]; i < n; i++) d->x[ch][i] = 0;
       nz[0] = nz[1] = n; scale[0] = scale[1] = pick_scale(mag[0] + mag[1]);
       if (n) gmp3_ms(d->x[0], d->x[1], n, QD - scale[0]);
-    } else for (ch = 0; ch < 2; ch++) { scale[ch] = pick_scale(mag[ch]); if (nz[ch]) gmp3_shift(d->x[ch], nz[ch], QD - scale[ch]); }
-    for (ch = 0; ch < 2; ch++) hybrid(d, ch, g[ch].block_type, nz[ch], scale[ch], g[ch].sfbtab);
+    } else for (ch = 0; ch < channels; ch++) { scale[ch] = pick_scale(mag[ch]); if (nz[ch]) gmp3_shift(d->x[ch], nz[ch], QD - scale[ch]); }
+    for (ch = 0; ch < channels; ch++) hybrid(d, ch, g[ch].block_type, nz[ch], scale[ch], g[ch].sfbtab);
     for (j = 0; j < 17; j++)
-      gmp3_poly(d->w[0][j], d->w[1][j], gmp3_poly_tab + j * 20, pcm + 2 * j, j == 0 || j == 16 ? waste : pcm + 2 * (32 - j));
+      gmp3_poly(d->w[0][j], d->w[channels - 1][j], gmp3_poly_tab + j * 20, pcm + 2 * j, j == 0 || j == 16 ? waste : pcm + 2 * (32 - j));
     pcm += 1152;
   }
   return GMP3_OK;
