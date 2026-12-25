@@ -292,20 +292,23 @@ def plays(e, n, second):
         if t['state'] == 1: last = at
         return len(seen) == n or not t['state']
     e.until(look, 60, .1); return seen
+def again(e, n):
+    """Jumps past the end of a song that repeats: it starts again. Three times, as one press may get lost."""
+    for _ in range(3): e.press('r2'); time.sleep(1.3); index = e.track()['index']; assert index == n, f'jump past the end of {n} went to {index}'
 def order(d):
     """Shuffle, repeat and the help window, with files."""
     m = d + '/m'; os.mkdir(m); [wav(f'{m}/{i}.wav', music(4, 40 + i)) for i in range(6)]; disc(d, 'ORDER', m); e = Console(d, 'order', 'ORDER.cue'); e.swap()
     now = lambda: list(struct.unpack_from('<6H', e.ram, SYMS['s_order'] & 0x1fffff)); at = lambda t: t['at']
     e.look(); assert now() == list(range(6)); e.press('triangle', 'triangle', 'triangle'); e.look(); first = now(); cur = e.track()['index']; assert sorted(first) == list(range(6)) and first[0] == cur, first
     time.sleep(.5); e.snap('shuffle'); got = plays(e, 8, at); e.look(); second = now(); print('  ', first, second, got); assert got == first[first.index(got[0]):] + second[:8 - 6 + first.index(got[0])] and second[0] != first[5]
-    e.press('triangle'); e.look(); assert now() == list(range(6)); e.press('triangle'); got = plays(e, 4, at); e.snap('repeat one'); print('  ', got); assert len(set(got[1:])) == 1       # pressed near the end of a song, it takes one more
+    e.press('triangle'); e.look(); assert now() == list(range(6)); e.press('triangle'); got = plays(e, 4, at); e.snap('repeat one'); print('  ', got); assert len(set(got[1:])) == 1; again(e, got[-1])       # pressed near the end of a song, it takes one more
     e.press('square'); time.sleep(.5); e.snap('help'); e.press('r1', 'circle', 'triangle'); assert e.track()['index'] == got[-1]; e.press('square', 'circle'); time.sleep(.5); e.snap('list')    # only square works in the window
     e.press('square'); time.sleep(.5); e.snap('help on list'); e.press('square', 'triangle', 'triangle', 'triangle'); e.until(lambda: e.track()['state'] == 0, 40); e.snap('end'); e.stop(); assert e.under == 0
 def ordercd(d):
     """The same with an audio CD, where the drive goes on by itself."""
     wav(d + '/cd.wav', music(20, 50)); open(d + '/CD.cue', 'w').write('FILE "cd.wav" WAVE\n' + ''.join('  TRACK %02d AUDIO\n    INDEX 01 00:%02d:00\n' % (t + 1, t * 5) for t in range(4)))
     e = Console(d, 'ordercd', 'CD.cue'); e.swap(); second = lambda t: e.get('s_cdSecond', look=False); now = lambda: list(struct.unpack_from('<4H', e.ram, SYMS['s_order'] & 0x1fffff))
-    e.press('triangle'); got = plays(e, 3, second); print('   one:', got); assert len(set(got)) == 1
+    e.press('triangle'); got = plays(e, 3, second); print('   one:', got); assert len(set(got)) == 1; again(e, got[-1])
     e.press('triangle'); got = plays(e, 6, second); print('   all:', got); assert got == [(got[0] + i) % 4 for i in range(6)]
     e.press('triangle'); e.look(); first = now(); got = plays(e, 4, second); print('   shuffle:', first, got); assert got == first; e.stop()
 

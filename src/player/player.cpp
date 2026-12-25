@@ -452,7 +452,7 @@ void Player::skip(int by) {
     const int from = place(now().index);
     const bool restart = by < 0 && position() >= 3;
     stop();
-    if (!openFrom(restart ? from : from + by, by) && !(by < 0 && openFrom(from, 1))) stop();
+    if (!openFrom(restart ? from : from + by, by ? by : 1) && !(by < 0 && openFrom(from, 1))) stop();
 }
 
 void Player::seek(int seconds) {
@@ -460,7 +460,7 @@ void Player::seek(int seconds) {
     const bool paused = s_state == PAUSED;
     int to = int(position()) + seconds;
     if (to < 0) to = 0;
-    if (to >= int(now().seconds)) return skip(1);
+    if (to >= int(now().seconds)) return skip(s_mode != REPEAT_ONE);     // 0: the same again
     if (&now() != s_t) return;                      // the last seconds of a track whose successor is already being decoded
     if (s_t->type == Entry::TRACK) {
         playCd(to);
