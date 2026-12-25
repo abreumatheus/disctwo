@@ -240,16 +240,19 @@ Then select Card 1, Channel 1.</p>
 <p><b>Other cards:</b> use <b>CARD2</b>, our memory card writer for the PlayStation 2. It backs up your card before it touches anything, reads back everything it writes, and checks the
 whole card again at the end. You need a PS2 that runs homebrew, a controller and a USB drive formatted as FAT32.</p>
 <ol>
-<li>Copy <tt>CARD2.ELF</tt> and your <tt>.mcr</tt> file to the root of the USB drive. Rename the <tt>.mcr</tt> file to <tt>WRITE.MCD</tt>.
+<li>Download <a href="https://github.com/abreumatheus/disctwo/releases/download/card2-v1.0.0/CARD2-1.0.0.zip">CARD2</a>. Copy its <tt>CARD2.ELF</tt> and your <tt>.mcr</tt> file to the root of the USB drive.
+Don't use the CARD2 inside <tt>disctwo-1.2.0-memory-card.zip</tt>: it is older and can't choose files.
 <li>Plug the drive into the PS2. Leave memory card slot 2 empty.
 <li>Open <tt>mass:/CARD2.ELF</tt> in wLaunchELF.
 <li>When the menu shows up, put the PS1 card in slot 2 of the PS2. This is always slot 2, whichever slot your image is for.
+<li>Press START, go to your <tt>.mcr</tt> file and press X.
 <li>Press Square. CARD2 saves a backup to the USB drive and asks you to confirm.
 <li>Hold L1, R1 and START for 2 seconds to write. It takes a few minutes. Leave the card and the drive in and don't turn the PS2 off.
 <li>When it says "Done. All 1024 frames verified.", turn the PS2 off and take the card out.
 </ol>
-<p>To go back to what was on the card, copy <tt>BACKUP.MCD</tt> from the backup folder to the root of the drive as <tt>WRITE.MCD</tt> and write it the same way.
-CARD2 can also just back up a card (X) or compare it with a file (Triangle).
+<p>To go back to what was on the card, choose <tt>BACKUP.MCD</tt> in the backup folder (<tt>DT000</tt>, <tt>DT001</tt> and so on) and write it the same way.</p>
+<p>CARD2 can also just back up a card (X) or compare it with a file (Triangle). It writes any raw 128 KB <tt>.mcr</tt> or <tt>.mcd</tt> image, like the memory cards of
+<a href="https://github.com/alex-free/tonyhax">Tonyhax International</a>.
 The <a href="https://github.com/abreumatheus/disctwo/blob/main/tools/ps2/README.txt">CARD2 instructions</a> have the details.</p>
 
 <h3>3. Start disctwo</h3>
