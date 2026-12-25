@@ -78,7 +78,7 @@ PlayStation, because PS2 mode can damage the console. Then select Card 1, Channe
 **Other cards:** use **CARD2**, our memory card writer for the PlayStation 2. It backs up your card before it touches anything, reads back
 everything it writes, and checks the whole card again at the end. You need a PS2 that runs homebrew, a controller and a USB drive formatted as FAT32.
 
-1. Download [CARD2](https://github.com/abreumatheus/disctwo/releases/download/card2-v1.0.0/CARD2-1.0.0.zip). Copy its
+1. Download [CARD2](https://github.com/abreumatheus/disctwo/releases/download/card2-v1.0.1/CARD2-1.0.1.zip). Copy its
    `CARD2.ELF` and your `.mcr` file to the root of the USB drive. Don't use the CARD2 inside `disctwo-1.2.0-memory-card.zip`: it is older and
    can't choose files.
 2. Plug the drive into the PS2. Leave memory card slot 2 empty.
@@ -102,7 +102,7 @@ CARD2 works on its own too. It writes any raw 128 KB `.mcr` or `.mcd` image, lik
 | Square | Back up the card, ask you to confirm, then write the file to it |
 | SELECT | Look for the USB drive again |
 
-`CHECK2.ELF` only reads. It needs no controller, and tells you whether a card reads reliably. See the
+Not sure if a card is any good? X also tells you if it doesn't read reliably, or if it may only hold 64 KB. See the
 [CARD2 instructions](tools/ps2/README.txt) for the details.
 
 ### 3. Start disctwo
@@ -184,9 +184,9 @@ You need Docker, and Python 3 for the memory cards. No BIOS dump is needed.
     docker build -t disctwo-cc tools     # once
     ./build.sh player                    # boot CDs: build/disctwo.cue and build/disctwo-pal.cue
     python3 tools/mkcard.py              # memory cards: build/card/full and build/card/lite
-    ./tools/ps2/build.sh                 # CARD2 and CHECK2: build/ps2
+    ./tools/ps2/build.sh                 # CARD2: build/ps2
     python3 tools/release.py 1.2.0       # all of the above as zip files: build/release
-    python3 tools/release.py card2 1.0.0 # only CARD2 and CHECK2
+    python3 tools/release.py card2 1.0.1 # only CARD2
 
 `tools/ps2/build.sh` includes the lite image for the SCPH-1001 v2.2, slot 2. For another one, give it the path of the
 `.mcr` file. Keep `build/card/LICENSE.TXT` with any memory card images you distribute.
