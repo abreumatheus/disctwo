@@ -66,11 +66,13 @@ class Console:
         if look: self.look()
         v = struct.unpack_from('<' + fmt, self.ram, (SYMS[name] & 0x1fffff) + at); return v[0] if len(v) == 1 else v
     def until(self, test, timeout, every=.4):
-        end = time.time() + timeout
-        while time.time() < end:
+        # Seconds of the console, as it runs slower than a real one when the computer is busy. Up to four times as many of ours, in case it hangs.
+        start = time.time(); first = None; played = 0
+        while time.time() < start + timeout or (played < timeout and time.time() < start + 4 * timeout):
             try:
                 if test(): return
-            except IndexError: pass
+                now = self.get('frames', look=False); first = now if first is None else first; played = (now - first) / 60
+            except (IndexError, AttributeError): pass
             time.sleep(every)
         self.snap('stuck'); raise AssertionError('timeout')
     def track(self):                # state, title, position in seconds, as on screen
@@ -331,9 +333,12 @@ def mixed(d):
 
 if __name__ == '__main__':
     failed = []; lines = {}
+    room = threading.Semaphore(max(2, os.cpu_count() * 3 // 4))     # with more emulators than that, they run slower than a console and miss buttons
     def go(f):
         d = '/tmp/' + f.__name__; os.mkdir(d)
-        try: f(d); r = 'ok'
+        try:
+            with room: f(d)
+            r = 'ok'
         except Exception as x: failed.append(f.__name__); import traceback; r = 'FAILED ' + ''.join(traceback.format_exc()[-1500:])
         print(f.__name__ + ':', r, flush=True)
     todo = [f for f in (files, *([] if V else [cover, cover2, cover3]), low, playlist, order, ordercd, audio, loud, mixed, flac, mp3, wave, skip, lid, bad) if not sys.argv[1:] or f.__name__ in sys.argv[1:]]
