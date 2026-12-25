@@ -307,3 +307,12 @@ The files in `vendor` are unmodified copies of the commits below. Where our own 
 PSYQo and EASTL require that their licence texts go with every copy, so the boot disc carries them, with ours, in `LICENSE.TXT`.
 The others require nothing. All can be combined with any licence, including the GPL. Debian's GCC, FFmpeg, LAME, NumPy, xorriso
 and Mednafen are used as tools to build and test; no part of them is in this repository or in the program.
+
+## AI disclaimer
+
+disctwo was made with an agentic workflow: AI agents worked on the code, directed by a seasoned software engineer.
+
+Playing FLAC and 320 kbps MP3 on a 33 MHz processor from 1994 takes heavily optimised assembly code. This breakthrough would not have
+been possible without the help of AI in producing it.
+
+This project is one of many proofs that AI can be used to create something useful, and not only slop.
