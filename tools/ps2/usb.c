@@ -7,12 +7,23 @@
 #include "mock_usb.h"
 #endif
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "job.h"
 #include "usb.h"
 
 char backup[48];
+char image[PATH_BYTES];
+char folder[PATH_BYTES] = USB;
+Entry entries[MAX_ENTRIES];
 char usb_error[72];
+
+// The end of a path says the most: console, version and slot.
+const char *tail(const char *path, int max) {
+    int extra = (int)strlen(path) - max;
+    return extra > 0 ? path + extra : path;
+}
 
 // Registering the drivers does not mean the USB volume has mounted.
 int wait_usb(void) {
@@ -30,11 +41,66 @@ int wait_usb(void) {
     return -1;
 }
 
+static int by_name(const void *a, const void *b) {
+    const Entry *x = a, *y = b;
+    return x->folder != y->folder ? y->folder - x->folder : strcasecmp(x->name, y->name);
+}
+
+int list_folder(void) {
+    static iox_dirent_t item;
+    char path[PATH_BYTES];
+    int count = 0;
+    usb_error[0] = 0;
+    strcpy(path, folder);
+    if (strcmp(path, USB)) path[strlen(path) - 1] = 0;
+    int fd = fileXioDopen(path);
+    if (fd < 0) {
+        snprintf(usb_error, sizeof usb_error, "Cannot open this folder (code %d).", fd);
+        return -1;
+    }
+    while (count < MAX_ENTRIES && fileXioDread(fd, &item) > 0) {
+        item.name[sizeof item.name - 1] = 0;
+        const char *dot = strrchr(item.name, '.');
+        int is_folder = FIO_S_ISDIR(item.stat.mode);
+        // The first test also hides the "._" files macOS leaves on USB drives.
+        if (item.name[0] == '.') continue;
+        if (!is_folder && (!dot || (strcasecmp(dot, ".mcr") && strcasecmp(dot, ".mcd")))) continue;
+        strcpy(entries[count].name, item.name);
+        entries[count++].folder = is_folder;
+    }
+    fileXioDclose(fd);
+    qsort(entries, count, sizeof *entries, by_name);
+    return count;
+}
+
+int open_entry(int i) {
+    usb_error[0] = 0;
+    if (strlen(folder) + strlen(entries[i].name) + 2 > PATH_BYTES) {
+        snprintf(usb_error, sizeof usb_error, "Path too long. Move the file closer to the root.");
+        return -1;
+    }
+    if (entries[i].folder) {
+        strcat(folder, entries[i].name);
+        strcat(folder, "/");
+        return 0;
+    }
+    strcpy(image, folder);
+    strcat(image, entries[i].name);
+    return 1;
+}
+
+int parent_folder(void) {
+    if (!strcmp(folder, USB)) return 0;
+    folder[strlen(folder) - 1] = 0;
+    strrchr(folder, '/')[1] = 0;
+    return 1;
+}
+
 static int usb_file(const char *path, byte *dst, const byte *src) {
     usb_error[0] = 0;
     int fd = fileXioOpen(path, src ? FIO_O_WRONLY | FIO_O_CREAT : FIO_O_RDONLY, 0666);
     if (fd < 0) {
-        snprintf(usb_error, sizeof usb_error, "Cannot open %s (code %d).", path, fd);
+        snprintf(usb_error, sizeof usb_error, "Cannot open %s (code %d).", tail(path, 40), fd);
         return -1;
     }
     int size = fileXioLseek(fd, 0, FIO_SEEK_END);
@@ -83,4 +149,4 @@ int save_new(const byte *src) {
 }
 
 int load_backup(byte *dst) { return usb_file(backup, dst, NULL); }
-int load_image(byte *dst) { return usb_file(IMAGE, dst, NULL); }
+int load_image(byte *dst) { return usb_file(image, dst, NULL); }

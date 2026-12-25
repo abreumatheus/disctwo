@@ -17,21 +17,25 @@ static Message messages[2] __attribute__((aligned(64)));
 int timed_out;
 
 void line(int y, unsigned color, const char *fmt, ...) {
+    // One row. The font only has ASCII, but file names can have anything.
+    char text[74];
     va_list args;
+    va_start(args, fmt);
+    vsnprintf(text, sizeof text, fmt, args);
+    va_end(args);
+    for (char *c = text; *c; ++c) if (*c < ' ' || *c > '~') *c = '?';
     scr_clearline(y);
     scr_setXY(6, y);
     scr_setfontcolor(color);
-    va_start(args, fmt);
-    scr_vprintf(fmt, args);
-    va_end(args);
+    scr_printf("%s", text);
 }
 
 void screen(const char *title) {
     scr_clear();
 #ifdef READ_ONLY
-    line(4, GOLD, "disctwo   /   CHECK2     READ ONLY                  SLOT 2");
+    line(4, GOLD, "CHECK2     READ ONLY                                SLOT 2");
 #else
-    line(4, GOLD, "disctwo   /   CARD2                                 SLOT 2");
+    line(4, GOLD, "CARD2                                               SLOT 2");
 #endif
     line(6, WHITE, "%s", title);
 }

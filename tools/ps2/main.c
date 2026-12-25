@@ -1,8 +1,12 @@
 #define NEWLIB_PORT_AWARE
 #include "input.h"
+#ifdef _EE
 #include <io_common.h>
 #include <fileXio_rpc.h>
 #include <unistd.h>
+#else
+#include "mock_usb.h"
+#endif
 #include "job.h"
 #include "device.h"
 #include "usb.h"
@@ -48,11 +52,70 @@ static unsigned press(unsigned mask) {
     return down;
 }
 
+// One new press at a time. A held direction repeats.
+static unsigned tap(void) {
+    static unsigned last;
+    static int held;
+    for (;;) {
+        unsigned down = buttons();
+        if (down != last) {
+            last = down;
+            held = 0;
+            if (down) return down;
+        } else if (down & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT) && ++held > 20 && held % 4 == 0) {
+            return down;
+        }
+    }
+}
+
+enum { ROWS = 12 };
+
+static void row(int i, int at, int count) {
+    int y = 10 + i % ROWS;
+    if (i >= count) line(y, WHITE, " ");
+    else line(y, i == at ? GOLD : WHITE, "%c %s%s", i == at ? '>' : ' ',
+              tail(entries[i].name, 68), entries[i].folder ? "/" : "");
+}
+
+static void choose(void) {
+    for (;;) {
+        screen("Choose the memory card image (.mcr or .mcd)");
+        line(8, GREEN, "%s", tail(folder, 70));
+        int count = list_folder();
+        if (count < 0) line(10, RED, "%s", usb_error);
+        if (count == 0) line(10, WHITE, "No .mcr or .mcd files in this folder.");
+        line(23, WHITE, "X Open    CIRCLE Back    UP/DOWN Move    LEFT/RIGHT Page");
+        int at = 0, shown = -1, opened = -1;
+        while (opened < 0) {
+            if (count > 0 && at != shown) {
+                int top = at - at % ROWS;
+                if (shown >= top && shown < top + ROWS) row(shown, at, count), row(at, at, count);
+                else for (int i = top; i < top + ROWS; ++i) row(i, at, count);
+                shown = at;
+                line(22, WHITE, "%d of %d", at + 1, count);
+            }
+            unsigned key = tap();
+            if (key == PAD_CIRCLE) {
+                if (!parent_folder()) return;
+                break;
+            }
+            if (count <= 0) continue;
+            if (key == PAD_UP) at = at ? at - 1 : count - 1;
+            if (key == PAD_DOWN) at = at + 1 < count ? at + 1 : 0;
+            if (key == PAD_LEFT) at = at > ROWS ? at - ROWS : 0;
+            if (key == PAD_RIGHT) at = at + ROWS < count ? at + ROWS : count - 1;
+            if (key == PAD_CROSS && (opened = open_entry(at)) < 0) line(22, RED, "%s", usb_error);
+        }
+        if (opened == 1) return;
+    }
+}
+
 int confirm(unsigned int old_crc, unsigned int new_crc) {
     screen("Confirm replacement of the PS1 card in slot 2");
     line(9, GREEN, "Backup verified    %s", backup);
     line(11, WHITE, "Current card       CRC32 %08X", old_crc);
-    line(12, WHITE, "USB WRITE.MCD      CRC32 %08X", new_crc);
+    line(12, WHITE, "New contents       CRC32 %08X", new_crc);
+    line(13, GOLD, "%s", tail(image, 70));
     line(15, RED, "This replaces ALL data on the card in slot 2.");
     line(18, GOLD, "Hold L1 + R1 + START for 2 seconds to write.");
     line(20, WHITE, "CIRCLE    Cancel and keep the backup");
@@ -78,23 +141,27 @@ int main(void) {
         line(10, WHITE, "Waiting for mass:/ (up to 10 seconds)...");
         int mounted = wait_usb() == 0;
         unsigned crc = 0;
-        const char *problem = mounted ? inspect_image(&crc) : usb_error;
+        const char *problem = !mounted ? usb_error : image[0] ? inspect_image(&crc) : "No file chosen yet.";
         screen(mounted ? "Insert your PS1 memory card in slot 2 now." :
                          "USB unavailable. Connect one FAT32 drive.");
         if (problem) line(8, RED, "%s", usb_error[0] ? usb_error : problem);
-        else line(8, GREEN, "USB WRITE.MCD    131072 bytes    CRC32 %08X", crc);
-        line(10, WHITE, "SELECT      Recheck USB");
-        if (mounted) line(12, GOLD, "X           Back up card to USB");
-        if (!problem) {
-            line(14, WHITE, "TRIANGLE    Compare card with USB WRITE.MCD");
-            line(16, WHITE, "SQUARE      Back up, then offer to write WRITE.MCD");
-        } else {
-            line(14, WHITE, "Compare and restore unavailable. Check USB first.");
+        else line(8, GREEN, "Ready to write    CRC32 %08X", crc);
+        line(9, WHITE, "%s", tail(image, 70));
+        line(11, WHITE, "SELECT      Recheck USB");
+        if (mounted) {
+            line(13, GOLD, "START       Choose a file");
+            line(15, GOLD, "X           Back up card to USB");
         }
-        line(20, WHITE, "Slot 1 is never accessed by this utility.");
-        line(22, WHITE, "Power off from this menu when finished.");
-        unsigned key = press(PAD_CROSS | PAD_TRIANGLE | PAD_SQUARE | PAD_SELECT);
+        if (!problem) {
+            line(17, WHITE, "TRIANGLE    Compare card with the file");
+            line(19, WHITE, "SQUARE      Back up, then offer to write the file");
+        }
+        line(21, WHITE, "Slot 1 is never accessed by this utility.");
+        line(23, WHITE, "Power off from this menu when finished.");
+        unsigned key = press(PAD_CROSS | PAD_TRIANGLE | PAD_SQUARE | PAD_SELECT | PAD_START);
         if (key & (key - 1) || key == PAD_SELECT) continue;
+        if (mounted && key == PAD_START) choose();
+        if (key == PAD_START) continue;
         if (!mounted || (problem && key != PAD_CROSS)) continue;
         usb_error[0] = 0;
         enum Mode mode = key == PAD_SQUARE ? RESTORE : key == PAD_TRIANGLE ? COMPARE : BACKUP;

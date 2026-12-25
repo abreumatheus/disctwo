@@ -26,11 +26,11 @@ static int scan(const char *stage, byte *dst, const byte *expected) {
 }
 
 const char *inspect_image(unsigned *crc) {
-    if (load_image(target)) return "Cannot load mass:/WRITE.MCD.";
-    if (target[0] != 'M' || target[1] != 'C') return "USB WRITE.MCD has no MC signature.";
+    if (load_image(target)) return "Cannot load the file.";
+    if (target[0] != 'M' || target[1] != 'C') return "Not a raw memory card image (no MC signature).";
     byte sum = 0;
     for (int i = 0; i < FRAME_BYTES; ++i) sum ^= target[i];
-    if (sum) return "USB WRITE.MCD header checksum failed.";
+    if (sum) return "Card header checksum failed in this file.";
     if (crc) *crc = crc32(target);
     return NULL;
 }
@@ -65,7 +65,7 @@ Result run_job(enum Mode mode) {
     if (mode == COMPARE) {
         int r = scan("Comparing", check, target);
         result.different = r > 0;
-        if (r) return stop(r < 0 ? "Card read failed." : "Card differs from WRITE.MCD.");
+        if (r) return stop(r < 0 ? "Card read failed." : "Card differs from the file.");
         result.verified = 1;
         return stop("Match. All 1024 frames verified.");
     }

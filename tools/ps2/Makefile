@@ -2,7 +2,7 @@ ifeq ($(CHECK),1)
 EE_BIN = CHECK2.ELF
 EE_OBJS = check.o scan.o device.o sio2man_irx.o slot2_irx.o
 EE_LIBS = -ldebug -lpatches
-EE_CFLAGS = -DREAD_ONLY -DIMAGE_CRC=$(IMAGE_CRC)
+EE_CFLAGS = -DREAD_ONLY
 else
 EE_BIN = CARD2.ELF
 MODULES = iomanX fileXio sio2man padman bdm bdmfs_fatfs usbd usbmass_bd slot2
@@ -21,6 +21,8 @@ test:
 	./test_usb
 	cc -std=c11 -Wall -Wextra -Werror -O2 -idirafter $(PS2SDK)/ee/include job.c scan.c test.c -o test
 	./test /card.mcd
+	cc -std=c11 -Wall -Wextra -Werror -O2 -idirafter $(PS2SDK)/ee/include usb.c job.c test_main.c -o test_main
+	./test_main $(SHOW)
 
 iop/slot2.irx: iop/card.c iop/packet.h wire.h iop/imports.lst iop/irx_imports.h
 	$(MAKE) -C iop

@@ -26,12 +26,9 @@ int main(void) {
     }
     screen("Finished. Both reads agree. No card writes.");
     line(9, WHITE, "Card CRC32       %08X", s.crc);
-    line(11, WHITE, "disctwo CRC32    %08X", (unsigned)IMAGE_CRC);
-    line(14, s.crc == IMAGE_CRC ? GREEN : GOLD, "%s",
-         s.crc == IMAGE_CRC ? "CRC matches disctwo." : "CRC differs from disctwo.");
-    line(16, WHITE, "MC signature     %s", s.mc_header ? "present" : "missing");
-    line(18, WHITE, "64 KiB halves    %s", s.same_halves ? "identical" : "different");
-    if (s.same_halves) line(20, GOLD, "Possible mirrored storage. Capacity unconfirmed.");
+    line(11, WHITE, "MC signature     %s", s.mc_header ? "present" : "missing");
+    line(13, WHITE, "64 KiB halves    %s", s.same_halves ? "identical" : "different");
+    if (s.same_halves) line(15, GOLD, "Possible mirrored storage. Capacity unconfirmed.");
     line(23, WHITE, "Power off before removing the card.");
     for (;;) SleepThread();
 }
