@@ -13,6 +13,7 @@ or a boot CD, then swap in your music. If your files have covers in their tags, 
 - No gaps between tracks.
 - 16-bit stereo out of a sound chip whose voices only play 4-bit samples. [Here is how](#how-16-bit-sound-comes-out).
 - Cover art: JPEG up to 1500 x 1500 and PNG up to 1000 x 1000.
+- Three visuals that move to the music: Tunnel, Flower and Globe. Press Left or Right while a song is on screen.
 - Discs start playing as soon as they are read. Swap them whenever you like.
 - Folder browsing while a song plays, playlists, repeat, shuffle and 10 second jumps.
 
@@ -20,6 +21,10 @@ PlayStation drives from North America and Europe have a
 [hidden command](https://psx-spx.consoledev.net/cdromdrive/#cdrom-secret-unlock-commands) that makes them accept burned discs, so
 you don't need a modchip. disctwo sends it before it reads your disc, and it lasts until you turn the console off. Japanese drives
 don't have the command, so without a modchip those consoles only play audio CDs.
+
+| | | |
+|---|---|---|
+| ![Tunnel: rings of light that follow the sound](docs/img/tunnel.png) | ![Flower: six petals drawn by the sound](docs/img/flower.png) | ![Globe: a wire globe that swells with the music](docs/img/globe.png) |
 
 | | |
 |---|---|
@@ -40,8 +45,8 @@ There are two memory card versions:
 
 - **Full** is only for genuine Sony PS1 memory cards, and for cards that use an SD card, like the PSxMemCard. Don't write it to
   anything else.
-- **Lite** leaves out cover art and is for every other card. Some third-party cards say 1 Mbit on the label but only have half of it
-  inside, and full won't boot from those. Not sure what you have? Use lite.
+- **Lite** leaves out cover art and visuals, and is for every other card. Some third-party cards say 1 Mbit on the label but only
+  have half of it inside, and full won't boot from those. Not sure what you have? Use lite.
 
 ## Memory card
 
@@ -144,13 +149,13 @@ What won't play is listed under [Limits](#limits).
 | Triangle | Repeat one, repeat all, shuffle, off |
 | Square | Show or close the help |
 | Up, Down | Move by one line |
-| Left, Right | Move by a page |
+| Left, Right | In the list, move by a page. While a song is on screen, switch between the cover and the visuals (not in lite) |
 | L1, R1 | Previous track (or back to the start of this one), next track |
 | L2, R2 | 10 seconds back, forward. Keep pressing to go further |
 | START | Pause, resume |
 | SELECT | Switch between the list and now playing |
 
-Circle or any arrow leaves the now playing screen. It comes back after 10 seconds if you don't press anything.
+Circle, Up or Down leaves the now playing screen. In lite, Left and Right do too. It comes back after 10 seconds if you don't press anything.
 
 Repeat and shuffle apply to the folder, playlist or audio CD that is playing, and stay on when you change discs. If you change them in
 the last 2 seconds of a file, they take effect one song later. On an audio CD, shuffle and repeat one cut about a quarter of a second

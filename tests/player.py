@@ -85,7 +85,7 @@ class Console:
         i = self.state.index(b'GPURAM') ; i = self.state.index(struct.pack('<I', 2 ** 20), i) + 4
         return np.frombuffer(self.state[i:i + 2 ** 20], '<u2').reshape(512, 1024)[y:y + h, x:x + w] & 0x7fff
     def seen(self, p):              # is this cover on screen, at full brightness?
-        self.look(); h, w = p.shape; return any((self.picture(160 - w // 2, 16 + (144 - h) // 2 + y, w, h) == p).all() for y in (0, 256))
+        self.look(); h, w = p.shape; return any((self.picture(160 - w // 2, 11 + (144 - h) // 2 + y, w, h) == p).all() for y in (0, 256))
     def cover(self, n, p, limit):   # wait for the cover of track n
         self.until(lambda: self.track()['index'] == n, 20, .1); at = self.get('frames'); self.until(lambda: self.get('s_do') == 2, 9, .05); self.snap(f'loading{n}')
         self.until(lambda: self.seen(p), limit); print('   track %d: cover on screen after about %.0f s' % (n, (self.get('frames') - at) / 60)); self.snap(f'cover{n}')
@@ -253,6 +253,27 @@ def covers(d, name):
     open(m + '/7.mp3', 'wb').write(id3(3, [('APIC', pic(big)[:100] + bytes(5000))]) + short); open(m + '/8.mp3', 'wb').write(id3(2, [('PIC', b'\0JPG\3\0' + read(old)), ('TT2', b'\0Eighth')]) + mp3)
     wav(m + '/Sub folder/inside.wav', c); disc(d, 'COVERS', m); e = Console(d, name, 'COVERS.cue'); e.swap(); return e, a, big_, png_, wide_, old_
 
+def visuals(d):
+    """The moving pictures, from while a large cover is loading; the sound stays as it is, and the cover and the list come back."""
+    m = d + '/m'; os.mkdir(m); wav(d + '/a.wav', music(70, 23)); run('lame', '-t', '-b', '320', d + '/a.wav', d + '/a.mp3'); read = lambda f: open(f, 'rb').read()
+    run('convert', '-size', '1000x1000', 'plasma:red-navy', '-seed', '4', '-attenuate', '.3', '+noise', 'Gaussian', '-quality', '90', d + '/c.jpg')
+    open(m + '/1.mp3', 'wb').write(id3(3, [('TIT2', b'\0Visible'), ('APIC', b'\0image/jpeg\0\3\0' + read(d + '/c.jpg'))]) + read(d + '/a.mp3'))
+    run('cp', d + '/a.mp3', m + '/2.mp3'); disc(d, 'SEEN', m); e = Console(d, 'visuals', 'SEEN.cue'); e.swap(); e.until(lambda: e.get('s_do') == 2, 9, .05)
+    for name in 'tunnel', 'flower', 'globe':
+        e.press('right'); time.sleep(1); a, f = e.get('s_time'), e.get('frames'); time.sleep(3); e.snap(name); a, f = e.get('s_time') - a, e.get('frames') - f
+        print('   %s: %.0f pictures per second' % (name, a * 60 / f)); assert a * 60 / f > 18 and e.get('s_do') == 2
+        both = [e.picture(0, y, 320, 200) for y in (0, 256)]; assert (both[0] != both[1]).any() and all((p != 0).sum() > 500 for p in both)
+    e.press('right'); e.until(lambda: e.get('s_do') == 3, 30); time.sleep(1); e.snap('cover'); a = e.get('s_time'); time.sleep(1); assert e.get('s_time') == a
+    e.press('left'); time.sleep(1); assert e.get('s_time') > a; e.press('square'); time.sleep(.7); e.snap('help'); e.press('square'); e.press('up'); time.sleep(1); e.snap('list'); a = e.get('s_time'); time.sleep(.5); assert e.get('s_time') == a
+    e.until(lambda: e.track()['at'] > 31, 30, .5); e.press('start', 'select'); time.sleep(1); e.snap('paused'); e.press('right'); time.sleep(.7); e.snap('back'); e.look()       # paused, the clock doesn't draw the screen again
+    title = 25 | 25 << 5 | 27 << 10; assert any((e.picture(60, y + 168, 200, 16) == title).sum() > 100 for y in (0, 256)), 'nothing on screen after the visuals'
+    e.press('start', 'right'); time.sleep(2); still = {}
+    for b in 'r2', 'l2', 'r1', 'l1':
+        e.press(b); end = time.time() + 4; still[b] = 0
+        while time.time() < end: e.look(); still[b] = max(still[b], e.get('frames', look=False) - e.get('s_drawn', look=False))
+    print('   frames without a new picture:', still)
+    rec = e.stop(); print('   decoder too late: %d' % e.under); compare(rec, decode(d + '/a.mp3')[:30 * RATE], 'MP3 with visuals', 45); assert e.under == 0 and max(still.values()) < 20
+
 def low(d):
     """MP3s in mono and with low sample rates: how long they are, how they sound, and jumping around in one."""
     m = d + '/m'; os.mkdir(m); x = music(40, 21)
@@ -303,7 +324,7 @@ def order(d):
     now = lambda: list(struct.unpack_from('<6H', e.ram, SYMS['s_order'] & 0x1fffff)); at = lambda t: t['at']
     e.look(); assert now() == list(range(6)); e.press('triangle', 'triangle', 'triangle'); e.look(); first = now(); cur = e.track()['index']; assert sorted(first) == list(range(6)) and first[0] == cur, first
     time.sleep(.5); e.snap('shuffle'); got = plays(e, 8, at); e.look(); second = now(); print('  ', first, second, got); assert got == first[first.index(got[0]):] + second[:8 - 6 + first.index(got[0])] and second[0] != first[5]
-    e.press('triangle'); e.look(); assert now() == list(range(6)); e.press('triangle'); got = plays(e, 4, at); e.snap('repeat one'); print('  ', got); assert len(set(got[1:])) == 1; again(e, got[-1])       # pressed near the end of a song, it takes one more
+    e.press('triangle'); e.look(); assert now() == list(range(6)); e.press('triangle'); got = plays(e, 4, at); e.snap('repeat one'); print('  ', got); assert len(set(got[1:])) == 1; again(e, got[-1])      # pressed near the end of a song, it takes one more
     e.press('square'); time.sleep(.5); e.snap('help'); e.press('r1', 'circle', 'triangle'); assert e.track()['index'] == got[-1]; e.press('square', 'circle'); time.sleep(.5); e.snap('list')    # only square works in the window
     e.press('square'); time.sleep(.5); e.snap('help on list'); e.press('square', 'triangle', 'triangle', 'triangle'); e.until(lambda: e.track()['state'] == 0, 40); e.snap('end'); e.stop(); assert e.under == 0
 def ordercd(d):
@@ -341,5 +362,5 @@ if __name__ == '__main__':
             r = 'ok'
         except Exception as x: failed.append(f.__name__); import traceback; r = 'FAILED ' + ''.join(traceback.format_exc()[-1500:])
         print(f.__name__ + ':', r, flush=True)
-    todo = [f for f in (files, *([] if V else [cover, cover2, cover3]), low, playlist, order, ordercd, audio, loud, mixed, flac, mp3, wave, skip, lid, bad) if not sys.argv[1:] or f.__name__ in sys.argv[1:]]
+    todo = [f for f in (files, *([] if V else [cover, cover2, cover3, visuals]), low, playlist, order, ordercd, audio, loud, mixed, flac, mp3, wave, skip, lid, bad) if not sys.argv[1:] or f.__name__ in sys.argv[1:]]
     ts = [threading.Thread(target=go, args=(f,)) for f in todo]; [(t.start(), time.sleep(.3)) for t in ts]; [t.join() for t in ts]; sys.exit(bool(failed))

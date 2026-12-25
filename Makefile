@@ -29,7 +29,7 @@ PFLAGS = -march=mips1 -mtune=r3000 -mabi=32 -EL -fno-pic -mno-shared -mno-abical
 # LITE=1 leaves out cover art, to fit a memory card of 64 KiB: build/disctwo-lite.exe
 V = $(if $(LITE),-lite)
 P = build/player$(V)
-POBJ = $(addprefix $(P)/,main.o player.o stream.o sound.o drive.o catalog.o print.o $(if $(LITE),,cover.o art.o) gmp3.o gmp3_asm.o gmp3_tab.o gflac.o gflac_asm.o out_asm.o)
+POBJ = $(addprefix $(P)/,main.o player.o stream.o sound.o drive.o catalog.o print.o $(if $(LITE),,cover.o art.o visual.o) gmp3.o gmp3_asm.o gmp3_tab.o gflac.o gflac_asm.o out_asm.o)
 player: build/disctwo$(V).cue build/disctwo$(V)-pal.cue
 LICENCES = LICENSE vendor/LICENSE.nugget $(addprefix $(PSYQO)/third_party/EASTL/,LICENSE 3RDPARTYLICENSES.TXT)
 build/LICENSE.TXT: $(LICENCES) Makefile | $(P) ; cat $(LICENCES) > $@
@@ -40,6 +40,7 @@ build/disctwo$(V).cue build/disctwo$(V)-pal.cue: build/disctwo$(V).exe tools/mkb
 $(P)/%.o: src/player/%.cpp Makefile $(HDR) $(wildcard src/player/*.hh) | $(P) ; $(CROSS)g++ $(PFLAGS) $(if $(LITE),-DLITE) $(INC) -c -o $@ $<
 $(P)/%.o: %.c Makefile $(HDR) | $(P) ; $(CC) $(patsubst -msoft-float,-mfp32,$(CFLAGS)) $(INC) -c -o $@ $<
 $(P)/%.o: %.S Makefile $(HDR) | $(P) ; $(CC) $(patsubst -msoft-float,-mfp32,$(CFLAGS)) $(INC) -c -o $@ $<
+$(P)/visual.o: PFLAGS += -O2
 build/disctwo$(V).exe: $(POBJ) ; $(CROSS)g++ $(PFLAGS) -nostdlib -static -T $(PSYQO)/nooverlay.ld -T $(PSYQO)/ps-exe.ld -Wl,--gc-sections -Wl,--oformat=elf32-tradlittlemips -Wl,-Map=$(P)/map -o $(P)/disctwo.elf $^ $(PSYQO)/psyqo/libpsyqo.a && $(CROSS)objcopy -O binary $(P)/disctwo.elf $@
 $(P): ; mkdir -p $@
 test-unlock: | $(P)

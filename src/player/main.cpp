@@ -14,6 +14,7 @@
 #include "sound.hh"
 #include "stream.hh"
 #include "text.hh"
+#include "visual.hh"
 extern "C" {
 #include "font8x8_basic.h"      // Third-party: Daniel Hepper, https://github.com/dhepper/font8x8, public domain
 #include "font8x8_ext_latin.h"  // the same
@@ -41,10 +42,10 @@ constexpr psyqo::Color SHADES[4] = {rgb(112, 160, 255), rgb(255, 96, 96), rgb(24
 
 // In video memory: the font in three sizes, its colours, the cover
 struct Face { psyqo::Vertex at; int w, h; };
-constexpr Face FACES[3] = {{{{.x = 960, .y = 256}}, 8, 8}, {{{.x = 832, .y = 0}}, 8, 16}, {{{.x = 896, .y = 0}}, 16, 16}};
+constexpr Face FACES[3] = {{{{.x = FONT_X, .y = FONT_Y}}, 8, 8}, {{{.x = 832, .y = 0}}, 8, 16}, {{{.x = 896, .y = 0}}, 16, 16}};
 enum { SMALL, HIGH, LARGE };
-constexpr psyqo::Vertex COLOURS = {{.x = 960, .y = 504}}, COVER = {{.x = 640, .y = 0}};
-constexpr int SIDE = 144, TOP = 16;     // the cover on the now playing screen: ART_SIDE in art.h
+constexpr psyqo::Vertex COLOURS = {{.x = FONT_X, .y = COLOURS_Y}}, COVER = {{.x = 640, .y = 0}};
+constexpr int SIDE = 144, TOP = 11;     // the cover on the now playing screen: ART_SIDE in art.h
 
 class App final : public psyqo::Application {
     void prepare() override;
@@ -70,6 +71,7 @@ class App final : public psyqo::Application {
     u32 m_shown = ~0u;              // what the clock on screen says
     bool m_dirty = true, m_told = false;
     bool m_big = false;             // now playing screen instead of the list
+    int m_visual = 0;               // what it shows, see Visual::name
     bool m_help = false;            // the help window is open
     u32 m_look = 0;                 // Cover::look() of what is on screen
 
@@ -89,6 +91,7 @@ class App final : public psyqo::Application {
     void time();
     void bottom();
     void help();
+    void visual();
     void drawBig();
     void draw();
 
@@ -219,7 +222,10 @@ void App::buttons() {
     if (m_help || hit(Pad::Square)) return;
 
     if (hit(Pad::Select) && Player::state() != Player::STOPPED) m_big = !m_big;
-    else if (m_big && (pressed & (arrows | 1 << Pad::Circle))) return void(m_big = false);
+    else if (Visual::COUNT > 1 && m_big && (hit(Pad::Left) || hit(Pad::Right))) {
+        m_visual = (m_visual + (hit(Pad::Right) ? 1 : Visual::COUNT - 1)) % Visual::COUNT;
+        note(Visual::name(m_visual));
+    } else if (m_big && (pressed & (arrows | 1 << Pad::Circle))) return void(m_big = false);
 
     const int last = int(s_list.count) - 1;
     if (m_big) goto sound;          // nothing here is about the list
@@ -320,7 +326,7 @@ void App::help() {
     box(X, Y, W, H, BAR), box(X + 1, Y + 1, W - 2, H - 2, BACK);
     middle(Y + 11, "Buttons", ACCENT);
     static const struct { const char *button, *what; } lines[] = {
-        {CROSS, "Play, open folder"}, {CIRCLE, "Back"}, {TRIANGLE, "Repeat, shuffle"}, {SQUARE, "Close help"}, {"Arrows", "Move in the list"},
+        {CROSS, "Play, open folder"}, {CIRCLE, "Back"}, {TRIANGLE, "Repeat, shuffle"}, {SQUARE, "Close help"}, {"Arrows", Visual::COUNT > 1 ? "List, visuals" : "Move in the list"},
         {"L1 R1", "Previous, next"}, {"L2 R2", "10 s back, forward"}, {"START", "Pause"}, {"SELECT", "Now playing"}};
     int y = Y + 32;
     for (auto& l : lines) {
@@ -331,10 +337,22 @@ void App::help() {
     }
 }
 
+// Instead of the cover. It draws by itself, so there is no returning from frame() meanwhile.
+void App::visual() {
+    static char line1[200], line2[40];
+    const Track& t = Player::now();
+    const u32 at = Player::position();
+    const char* by = credits();
+    if (m_noteUntil) copy(line1, m_note);
+    else snprintf(line1, sizeof line1, "%s%s%s", t.title, *by ? " - " : "", by);
+    snprintf(line2, sizeof line2, "%d:%02d  %s", int(at / 60), int(at % 60), Player::state() == Player::PAUSED ? "paused" : t.format);
+    Visual::poll(m_visual, line1, line2, at, t.seconds);
+}
+
 void App::drawBig() {
     const Track& t = Player::now();
     const auto cover = Cover::state();
-    int y = cover == Cover::NONE ? 88 : 164;
+    int y = cover == Cover::NONE ? 88 : 168;
     if (cover == Cover::READY) {
         psyqo::Prim::TPage page;
         page.attr.setPageX(COVER.x / 64).setPageY(COVER.y / 256).set(psyqo::Prim::TPageAttr::Tex16Bits).setDithering(false).enableDisplayArea();
@@ -355,7 +373,7 @@ void App::drawBig() {
         box(x + 20, TOP + 76, (SIDE - 40) * Cover::progress() / 100, 3, ACCENT);
     }
     title(y, t.title);
-    middle(y + 20, credits(), DIM);
+    middle(y + 18, credits(), DIM);
     time();
     bottom();
 }
@@ -406,9 +424,12 @@ void App::frame() {
     }
     while (true) {
         turn();
-        if (!Cover::busy()) Player::poll();
+        // The visuals and the music together leave too little time for a cover, so it waits, and the music gets its part of the memory back.
+        const bool moving = Visual::COUNT > 1 && m_big && m_visual && !m_help && Player::state() != Player::STOPPED;
+        if (moving || !Cover::busy()) Player::poll();
         Cover::show(Player::state() == Player::STOPPED ? nullptr : &Player::now());
-        Cover::poll();
+        if (moving) Stream::spareStop();
+        else Cover::poll();
         if (Stream::lidOpen()) {
             if (m_help) m_help = false, m_dirty = true;
             if (m_disc != LID_OPEN) Player::stop(), m_disc = LID_OPEN, s_list.count = 0, m_dirty = true;
@@ -423,8 +444,14 @@ void App::frame() {
         if (m_noteUntil && int(frames() - m_noteUntil) > 0) m_noteUntil = 0, m_dirty = true;
         const u32 clock = Player::state() == Player::STOPPED ? ~0u : Player::position() << 8 | (Player::now().index & 255);
         if (clock != m_shown) m_shown = clock, m_dirty = true;
+        if (Visual::COUNT > 1 && m_big && m_visual && !m_help && Player::state() != Player::STOPPED) {
+            m_dirty = false, visual();
+            continue;
+        }
         if (!m_dirty) continue;
         m_dirty = false;
+        Visual::stop();
+        if (Visual::COUNT > 1) gpu().enableScissor();       // it draws elsewhere
         draw();
         if (m_help) help();
         return;
@@ -439,6 +466,7 @@ void App::turn() {
             for (int b = 0; b < 16; b++) now |= u32(m_pad.isButtonPressed(pad, Pad::Button(b))) << b;
     if (now != m_down) m_pressed |= now & ~m_down, m_down = now, m_since = frames();
     Sound::poll();
+    Visual::turn();
     Stream::poll();
 }
 }  // namespace
@@ -446,6 +474,7 @@ void App::turn() {
 void turn() { s_app.turn(); }
 u32 frames() { return s_app.gpu().getLiveFrameCount(); }
 void note(const char* s) { s_app.note(s); }
-void picture(u32 y, const u16* pixels, u32 w) { s_app.gpu().uploadToVRAM(pixels, {.pos = {{.x = COVER.x, .y = s16(COVER.y + y)}}, .size = {{.w = s16(w), .h = 1}}}); }
+u32 screen() { return s_app.gpu().getParity() ? 0 : 256; }
+void picture(u32 y, const u16* pixels, u32 w) { Visual::settle(), s_app.gpu().uploadToVRAM(pixels, {.pos = {{.x = COVER.x, .y = s16(COVER.y + y)}}, .size = {{.w = s16(w), .h = 1}}}); }
 
 int main() { return s_app.run(); }

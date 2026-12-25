@@ -60,6 +60,27 @@ void upload(u32 to, const u32* from) {
     psyqo::Kernel::fastLeaveCriticalSection();
 }
 
+// n bytes, a multiple of 64, from sound RAM. The bus timing is what Sony's library uses to read; the usual one loses data.
+void download(u32 from, void* to, u32 n) {
+    auto& delay = *reinterpret_cast<volatile u32*>(0x1f801014);
+    psyqo::Kernel::fastEnterCriticalSection();
+    SPU_CTRL = SPU_CTRL & ~0x30;
+    for (unsigned i = 0; i < 4096 && (SPU_STATUS & 0x30); i++);
+    SPU_RAM_DTA = from / 8;
+    SPU_CTRL = SPU_CTRL | 0x30;
+    for (unsigned i = 0; i < 4096 && (SPU_STATUS & 0x30) != 0x30; i++);
+    const u32 before = delay;
+    delay = (before & 0xf0ffffff) | 0x02000000;
+    DMA_CTRL[DMA_SPU].MADR = reinterpret_cast<uintptr_t>(to);
+    DMA_CTRL[DMA_SPU].BCR = 16 | (n / 64) << 16;
+    psyqo::Kernel::dmaReleaseBarrier();
+    DMA_CTRL[DMA_SPU].CHCR = 0x01000200;
+    while (DMA_CTRL[DMA_SPU].CHCR & 0x01000000);
+    delay = before;
+    SPU_CTRL = SPU_CTRL & ~0x30;
+    psyqo::Kernel::fastLeaveCriticalSection();
+}
+
 u32 freeSlots() { return SLOTS - 1 - (s_written / Sound::BATCH - s_played / Sound::BATCH); }
 
 void convert() {
@@ -158,6 +179,33 @@ bool Sound::finished() { return s_finish && !s_running && s_have < OUT_UNIT + 3 
 u32 Sound::ahead() { return s_written - s_played; }
 u32 Sound::rate() { return s_rate; }
 u32 Sound::underruns() { return s_under; }
+void Sound::look(s16 (&out)[LOOK][2]) {
+    static u32 raw[2][256];
+    memset(out, 0, sizeof out);
+    if (SPU_CTRL & 1) {                                                  // the chip keeps the latest 512 samples of a CD
+        for (u32 ch = 0; ch < 2; ch++) {
+            download(ch * 0x400, raw[0], 1024);
+            const s16* p = reinterpret_cast<s16*>(raw[0]);
+            for (auto& o : out) o[ch] = (p[0] + p[1] + p[2] + p[3]) >> 8, p += 4;
+        }
+    } else if (s_running) {                                              // the two upper digits of what the voices are playing, see startVoices
+        constexpr u32 BLOCKS = 20;
+        static s8 sums[256];                                             // of the two digits in a byte
+        if (!sums[1]) for (int i = 0; i < 256; i++) sums[i] = (s8(i) >> 4) + (s8(i << 4) >> 4);
+        u32 at = s_played / 28 % (SLOTS * 36);
+        if (at > SLOTS * 36 - BLOCKS) at = SLOTS * 36 - BLOCKS;
+        for (u32 ch = 0; ch < 2; ch++) {
+            for (u32 v = 0; v < 2; v++) download(BASE + (ch * 4 + 2 + v) * PLANE + at * 16, raw[v], BLOCKS * 16);
+            const u8 *low = reinterpret_cast<u8*>(raw[0]), *high = reinterpret_cast<u8*>(raw[1]);
+            u32 b = 0;
+            for (auto& o : out) {
+                if (!(b & 15)) b += 2;                                   // a block's header
+                o[ch] = (sums[high[b]] + sums[high[b + 1]]) * 16 + sums[low[b]] + sums[low[b + 1]];
+                b += 2;
+            }
+        }
+    }
+}
 void Sound::cdAudio(bool on) {
     SPU_VOL_CD_LEFT = SPU_VOL_CD_RIGHT = on ? 0x8000 : 0;                // -1.0 again
     SPU_CTRL = on ? SPU_CTRL | 1 : SPU_CTRL & ~1;
