@@ -32,11 +32,7 @@ void line(int y, unsigned color, const char *fmt, ...) {
 
 void screen(const char *title) {
     scr_clear();
-#ifdef READ_ONLY
-    line(4, GOLD, "CHECK2     READ ONLY                                SLOT 2");
-#else
     line(4, GOLD, "CARD2                                               SLOT 2");
-#endif
     line(6, WHITE, "%s", title);
 }
 
@@ -96,13 +92,10 @@ int read_frame(int frame, byte *dst) {
     return 0;
 }
 
-#ifndef READ_ONLY
 int write_frame(int frame, const byte *src) {
     memcpy(msg.data, src, FRAME_BYTES);
     return transact(WRITE_FRAME, frame);
 }
-
-#endif
 
 void show_error(int frame) {
     line(11, WHITE, "Frame %d    SIO2 %08X    Reply %08X", frame, msg.status, msg.response);

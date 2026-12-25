@@ -31,6 +31,10 @@ static void contents(int fill, byte *dst) {
     memset(dst, 0, FRAME_BYTES);
     dst[0] = 'M'; dst[1] = 'C'; dst[127] = 'M' ^ 'C';
 }
+static void old_card(byte *dst) {  // both halves the same, like a 64 KB card
+    contents(200, dst);
+    memcpy(dst + CARD_BYTES / 2, dst, CARD_BYTES / 2);
+}
 static int find(const char *path) {
     for (int i = 0; i < file_count; ++i) if (!strcmp(files[i].path, path)) return i;
     return -1;
@@ -154,6 +158,8 @@ static const struct { const char *text; unsigned keys; int reads, writes; } step
     {"No .mcr or .mcd files", PAD_CIRCLE, 3, 0},
     {"> empty/", PAD_DOWN, 3, 0},
     {"> tonyhax_scph-1001_v2.2_slot2.mcr", PAD_CROSS, 3, 0},
+    {"Ready to write", PAD_CROSS, 3, 0},
+    {"Both halves are the same", PAD_CIRCLE, 3, 0},
     {"Ready to write", PAD_TRIANGLE, 3, 0},
     {"Card differs from the file", PAD_CIRCLE, 3, 0},
     {"slot2.mcr", PAD_SQUARE, 3, 0},
@@ -180,7 +186,7 @@ unsigned char padRead(int port, int slot, struct padButtonStatus *pad) {
     if (++reads <= 4) return 4;                    // nothing pressed between steps
     if (step == sizeof steps / sizeof *steps) {
         assert(!memcmp(card, expected, CARD_BYTES));
-        contents(200, expected);
+        old_card(expected);
         assert(!memcmp(saved, expected, CARD_BYTES));  // the backup of the old card
         printf("Menu test passed: %d steps, from an empty menu to a written card.\n", step);
         exit(0);
@@ -222,7 +228,7 @@ int main(int argc, char **argv) {
         snprintf(name, sizeof name, "many/%03d.mcr", i);
         add(name, 9, CARD_BYTES);
     }
-    contents(200, card);
+    old_card(card);
     contents(7, expected);
 
     // A path that does not fit is refused and leaves the folder as it was.

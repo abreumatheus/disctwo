@@ -9,12 +9,7 @@ docker build -q -t disctwo-ps2 tools/ps2
 docker run --rm --network=none -u "$(id -u):$(id -g)" \
     -v "$PWD/tools/ps2:/source:ro" -v "$PWD/$card:/card.mcd:ro" \
     -v "$PWD/build/ps2:/out" disctwo-ps2 sh -ec '
-    cp -R /source /tmp/diagnostic
-    cd /tmp/diagnostic
-    make -s CHECK=1
-    cp CHECK2.ELF /out/
-    mkdir /tmp/src
-    cp -R /source/. /tmp/src/
+    cp -R /source /tmp/src
     cd /tmp/src
     make -s test
     make -s

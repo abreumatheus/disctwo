@@ -9,9 +9,6 @@ static SifRpcDataQueue_t queue;
 static SifRpcServerData_t server;
 
 static int transfer(Message *m, int writing) {
-#ifdef READ_ONLY
-    writing = 0;
-#endif
     byte tx[140] = {0}, rx[140] = {0};
     sio2_transfer_data_t td;
     memset(&td, 0, sizeof(td));
@@ -47,9 +44,6 @@ static void *dispatch(int cmd, void *data, int size) {
     Message *m = data;
     m->result = -2;
     if (size != sizeof(*m) || (unsigned)m->frame >= FRAMES) return m;
-#ifdef READ_ONLY
-    if (cmd != READ_FRAME) return m;
-#endif
     if (cmd == READ_FRAME || cmd == WRITE_FRAME) {
         // Retry reads only. A missed write acknowledgment needs a readback.
         int tries = cmd == READ_FRAME ? 4 : 1;

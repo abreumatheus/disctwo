@@ -75,6 +75,7 @@ Result run_job(enum Mode mode) {
     if (scan("Checking second read", check, original))
         return stop("Unstable card or read error. Try again.");
     result.crc = crc32(original);
+    result.same_halves = !memcmp(original, original + CARD_BYTES / 2, CARD_BYTES / 2);
     progress("Saving USB backup", 0);
     if (save_new(original) || load_backup(check) || memcmp(original, check, CARD_BYTES))
         return stop("USB backup failed. Check space and USB drive.");
@@ -90,8 +91,7 @@ Result run_job(enum Mode mode) {
     if (scan("Rechecking slot 2", check, original))
         return stop("Card changed or unreadable. Start again.");
 
-    int unsure = !memcmp(original, original + CARD_BYTES / 2, CARD_BYTES / 2) &&
-                 memcmp(target, target + CARD_BYTES / 2, CARD_BYTES / 2);
+    int unsure = result.same_halves && memcmp(target, target + CARD_BYTES / 2, CARD_BYTES / 2);
     // Change data first, then directory, and the card header last.
     for (int i = FRAMES - 1; i >= 0; --i) {
         progress("Writing slot 2", FRAMES - 1 - i);

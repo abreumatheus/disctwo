@@ -8,20 +8,7 @@ card and a controller in port 1, without a multitap. A card that holds only
 64 KiB works too, but only for images whose halves are the same, such as
 disctwo lite.
 
-AUTOMATIC READ-ONLY CHECK
-
-To diagnose a card without controller input, copy CHECK2.ELF alone to USB.
-Launch it in wLaunchELF with slot 2 empty, then insert the PS1 card when
-prompted. It automatically reads all 1024 frames twice. It does not use
-USB after launch, and its slot 2 driver rejects write requests.
-
-Photograph the result or the error including frame, SIO2 and reply codes.
-If both reads agree, you can compare the card CRC32 with the one of your
-image. For disctwo they are in CRC32.TXT in its memory card download.
-Identical 64 KiB halves suggest mirrored storage but do not prove it.
-Power off at the result screen before removing the card.
-
-CARD2 - BACKUP ONLY
+BACKUP ONLY - DOES NOT WRITE TO THE CARD
 
 1. Copy CARD2.ELF to the root of a FAT32 USB drive, and any images you
    want to write. They can keep their names and be in folders. Connect
@@ -31,10 +18,14 @@ CARD2 - BACKUP ONLY
    The menu shows the USB error if there is one. SELECT retries the USB
    check.
    The bottom line shows controller status and a rotating indicator.
-   If the pad is disconnected or waiting, try CHECK2.ELF instead.
+   If the pad is disconnected or waiting, reconnect it or try another one.
 3. Press X. It reads the card twice, saves a new DT000/BACKUP.MCD (then
    DT001, etc.) and compares the file with the card contents. Wait for
    "Backup verified". Note the path and CRC32 shown on the screen.
+   This also tells you whether the card reads reliably: CARD2 stops if
+   the two reads differ. If it says that both halves are the same, the
+   card may only hold 64 KiB. It is not proof, because disctwo lite has
+   equal halves on any card.
 4. Power off, remove the PS1 card and copy that folder to your computer.
    Keep your original backup. It should be exactly 131072 bytes. On macOS
    you can check the CRC with "crc32 /path/to/BACKUP.MCD" if installed.
@@ -58,7 +49,7 @@ The utility rechecks the files and card, writes changed frames and
 reads back the entire card. Allow a few minutes. Wait for "Done. All
 1024 frames verified." Triangle on the menu is a read-only comparison.
 
-On error, note the message, frame and codes. Keep every backup. A failed
+On error, take a photo of the message, frame and codes. Keep every backup. A failed
 write can leave the card incomplete. Do not boot a partially written card.
 A 64 KiB mirrored card can only store an image whose halves are identical,
 as those of disctwo lite are. For any other image, detection requires a first

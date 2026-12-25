@@ -1,4 +1,4 @@
-"""Pack what has been built into the files of a release: python3 tools/release.py 1.2.0, or card2 1.0.0 for CARD2 alone. See Building in README.md for the steps before it."""
+"""Pack what has been built into the files of a release: python3 tools/release.py 1.2.0, or card2 1.0.1 for CARD2 alone. See Building in README.md for the steps before it."""
 from pathlib import Path
 import sys
 import zipfile
@@ -10,7 +10,6 @@ BUILD = ROOT / "build"
 
 CARD2 = {
     "CARD2.ELF": BUILD / "ps2/CARD2.ELF",
-    "CHECK2.ELF": BUILD / "ps2/CHECK2.ELF",
     "CARD2.TXT": ROOT / "tools/ps2/README.txt",
     "PS2SDK.TXT": BUILD / "ps2/PS2SDK.TXT",
 }

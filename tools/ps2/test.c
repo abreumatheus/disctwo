@@ -1,7 +1,6 @@
 // Run the same backup and restore logic against simulated cards and USB errors.
 #include "job.h"
 #include "input.h"
-#include "scan.h"
 #include "crc.h"
 #include "iop/packet.h"
 #include <assert.h>
@@ -137,25 +136,20 @@ int main(int argc, char **argv) {
     old[0] = 'M'; old[1] = 'C';
     old[127] = checksum(old, 127);
     reset(OK);
-    memcpy(card, image, CARD_BYTES);
-    Scan report = scan_card();
-    assert(report.status == SCAN_OK && report.crc == crc32(image) && report.mc_header);
-    assert(!report.same_halves && reads == 2 * FRAMES && !writes && !saved && !loads);
-    reset(OK);
-    memcpy(card, image + CARD_BYTES/2, CARD_BYTES/2);
-    mirror = 1;
-    report = scan_card();
-    assert(report.status == SCAN_OK && report.same_halves && !writes);
-    reset(UNSTABLE);
-    report = scan_card();
-    assert(report.status == UNSTABLE_DATA && report.frame == 8 && !writes);
-    reset(NO_CARD);
-    report = scan_card();
-    assert(report.status == READ_ERROR && report.frame == 0 && !writes);
-    puts("Read-only scan passed: original, mirrored, unstable and absent cards.");
-    reset(OK);
     Result r = run_job(BACKUP);
     assert(r.verified && !writes && !prompted && !memcmp(backup, old, CARD_BYTES));
+    assert(!r.same_halves && r.crc == crc32(old));
+    reset(OK);
+    mirror = 1;
+    r = run_job(BACKUP);
+    assert(r.verified && r.same_halves && !writes);
+    reset(UNSTABLE);
+    r = run_job(BACKUP);
+    assert(!r.verified && r.frame == 8 && strstr(r.message, "Unstable") && !saved && !writes);
+    reset(NO_CARD);
+    r = run_job(BACKUP);
+    assert(!r.verified && r.frame == 0 && strstr(r.message, "No readable") && !saved && !writes);
+    puts("Backup passed: original, mirrored, unstable and absent cards.");
     for (int issue = NO_CARD; issue <= NO_FILE; ++issue) {
         reset(issue);
         r = run_job(RESTORE);

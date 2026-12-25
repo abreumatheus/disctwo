@@ -179,6 +179,9 @@ int main(void) {
         }
         if (!r.wrote) line(19, WHITE, "No card writes performed.");
         else if (r.frame >= 0) line(19, RED, "Card may be incomplete. Keep the backup.");
+        // Only a hint: a real card with disctwo lite on it has equal halves too.
+        if (mode == BACKUP && r.verified && r.same_halves)
+            line(21, GOLD, "Both halves are the same. This may be a 64 KB card.");
         if (timed_out) halt("Card driver timed out. Do not retry until restart.");
         line(23, WHITE, "CIRCLE    Back to menu");
         press(PAD_CIRCLE);

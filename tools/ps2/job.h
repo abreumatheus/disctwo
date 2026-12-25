@@ -18,6 +18,7 @@ typedef struct {
     int different;
     int wrote;
     int verified;
+    int same_halves;
     unsigned int crc;
 } Result;
 const char *inspect_image(unsigned *crc);
