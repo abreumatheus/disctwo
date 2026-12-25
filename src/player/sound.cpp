@@ -82,19 +82,22 @@ void convert() {
 }
 
 void stopVoices() {
-    SPU_KEY_OFF_LOW = 0xff;                                              // fades out within 3 ms
+    SPU_KEY_OFF_LOW = 0xffff;                                            // fades out within 3 ms
     s_running = false;
     if (!s_finish || s_played < s_pushed) s_played -= s_played % 28;     // voices can only start at a block
     s_cycles = s_fraction = 0;
 }
 void startVoices() {
     // Volume registers hold half the volume. +1.0 does not fit but -1.0 does, so voices and main volume both invert.
-    static const u16 volume[4] = {0x7ffc, 0x7fc0, 0x7c00, 0x4000};
+    // Voices 8-15 play the same data as 0-7 at half the volume: 1.5 times the level (+3.5 dB), so that OUT_GAIN can leave
+    // more room for treble peaks. A voice alone can't go above 1.0.
+    static const u16 volume[8] = {0x7ffc, 0x7fc0, 0x7c00, 0x4000, 0x7ffe, 0x7fe0, 0x7e00, 0x6000};
     const u32 at = s_played / 28 % (SLOTS * 36) * 16;
-    for (u32 v = 0; v < 8; v++) {
-        auto& voice = SPU_VOICES[v];
-        voice.volumeLeft = v < 4 ? volume[v] : 0;
-        voice.volumeRight = v < 4 ? 0 : volume[v - 4];
+    for (u32 i = 0; i < 16; i++) {
+        auto& voice = SPU_VOICES[i];
+        const u32 v = i % 8, level = volume[i / 8 * 4 + v % 4];
+        voice.volumeLeft = v < 4 ? level : 0;
+        voice.volumeRight = v < 4 ? 0 : level;
         voice.sampleRate = s_pitch;
         voice.sampleStartAddr = (BASE + v * PLANE + at) / 8;
         voice.adsrLo = 6 << 10 | 0xf;                                    // fade in within 3 ms, then stay at full level
@@ -102,8 +105,8 @@ void startVoices() {
         voice.sampleRepeatAddr = (BASE + v * PLANE) / 8;
     }
     elapsed();
-    SPU_KEY_ON_LOW = 0xff;                                               // one write, so all eight start on the same sample
-    for (u32 v = 0; v < 8; v++) SPU_VOICES[v].sampleRepeatAddr = (BASE + v * PLANE) / 8;
+    SPU_KEY_ON_LOW = 0xffff;                                             // one write, so all of them start on the same sample
+    for (u32 i = 0; i < 16; i++) SPU_VOICES[i].sampleRepeatAddr = (BASE + i % 8 * PLANE) / 8;
     s_running = true;
 }
 }  // namespace

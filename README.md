@@ -245,7 +245,8 @@ off is plain 4-bit PCM, though. So `src/spu` cuts every 16-bit sample into four 
 voice, at volumes 1, 1/16, 1/256 and 1/4096. The chip adds them up again: eight voices for stereo.
 
 - The voices' interpolation dulls the treble (-5 dB at 15 kHz). A 7-tap filter on the GTE undoes that beforehand.
-- Everything is 3 dB quieter than an audio CD, to leave room for that treble boost.
+- The digits are cut from sound 6.5 dB below full scale, to leave room for that treble boost. Eight more voices play the same data at
+  half the volume, which brings it back up to 3 dB below an audio CD.
 - Measured in Mednafen against the original: flat within 0.1 dB up to 18 kHz, noise around 1 step of 16 bits.
 - 2.5 seconds of sound wait in the sound chip's memory, and 1.2 MB of the file in main memory (8 s of FLAC, 30 s of MP3).
 

@@ -309,6 +309,13 @@ def ordercd(d):
     e.press('triangle'); got = plays(e, 6, second); print('   all:', got); assert got == [(got[0] + i) % 4 for i in range(6)]
     e.press('triangle'); e.look(); first = now(); got = plays(e, 4, second); print('   shuffle:', first, got); assert got == first; e.stop()
 
+def loud(d):
+    """Music with peaks that the treble correction makes 5 dB larger than full scale."""
+    m = d + '/m'; os.mkdir(m); n = np.fft.rfft(np.random.default_rng(61).normal(0, 14000, (9 * RATE, 2)), axis=0); n[17000 * 9:] = 0
+    a = np.clip(music(9, 60) + np.fft.irfft(n, axis=0), -32768, 32767); a[:RATE] *= np.linspace(0, 1, RATE)[:, None]; a = a.astype('<i2')       # voices fade in, so start softly
+    wav(m + '/a.wav', a); disc(d, 'LOUD', m); e = Console(d, 'loud', 'LOUD.cue'); e.swap()
+    e.until(lambda: e.track()['state'] == 0, 30); compare(e.stop(), a, 'very loud WAV', 60)
+
 def mixed(d):
     """A long MP3, which needs the read-ahead to go round, on a disc that has an audio track as well."""
     m = d + '/m'; os.mkdir(m); a, b = music(42, 8), music(6, 9); wav(d + '/a.wav', a); run('lame', '-b', '320', d + '/a.wav', m + '/long.mp3'); wav(m + '/bad.wav', b); disc(d, 'MIXED', m)
@@ -326,5 +333,5 @@ if __name__ == '__main__':
         try: f(d); r = 'ok'
         except Exception as x: failed.append(f.__name__); import traceback; r = 'FAILED ' + ''.join(traceback.format_exc()[-1500:])
         print(f.__name__ + ':', r, flush=True)
-    todo = [f for f in (files, *([] if V else [cover, cover2, cover3]), low, playlist, order, ordercd, audio, mixed, flac, mp3, wave, skip, lid, bad) if not sys.argv[1:] or f.__name__ in sys.argv[1:]]
+    todo = [f for f in (files, *([] if V else [cover, cover2, cover3]), low, playlist, order, ordercd, audio, loud, mixed, flac, mp3, wave, skip, lid, bad) if not sys.argv[1:] or f.__name__ in sys.argv[1:]]
     ts = [threading.Thread(target=go, args=(f,)) for f in todo]; [(t.start(), time.sleep(.3)) for t in ts]; [t.join() for t in ts]; sys.exit(bool(failed))
