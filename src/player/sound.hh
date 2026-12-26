@@ -20,6 +20,7 @@ void push(u32 n);            // n samples were written there
 void finish();               // nothing more is coming: play what is left, then stop
 u32 pushed();                // samples pushed since reset
 u32 played();                // samples heard since reset
+bool running();              // something is being heard
 bool finished();             // everything has been played
 u32 ahead();                 // samples in sound RAM that are still to be heard, up to 2.5 seconds
 u32 rate();

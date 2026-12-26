@@ -29,11 +29,11 @@ class RawRead final : public psyqo::CDRomDevice::Action<ReadState> {
     RawRead() : Action("RawRead") {}
     volatile u32 m_done = 0;
     volatile bool m_cancel = false;
-    void start(u32 lba, u32 count, void* dst, u32 patience, u8* ring, u32 size) {
+    void start(u32 lba, u32 count, void* dst, u32 patience, u8* ring, u32 size, bool slow) {
         registerMe(&Drive::cd);
         setCallback(finished);
         setState(ReadState::SETLOC);
-        m_end = ring ? ring + size * 2048 : nullptr, m_size = size * 2048, m_patience = patience, m_lba = lba, m_count = count, m_dst = static_cast<u8*>(dst), m_done = 0, m_cancel = m_bad = m_waiting = false;
+        m_end = ring ? ring + size * 2048 : nullptr, m_size = size * 2048, m_patience = patience, m_slow = slow, m_lba = lba, m_count = count, m_dst = static_cast<u8*>(dst), m_done = 0, m_cancel = m_bad = m_waiting = false;
         eastl::atomic_signal_fence(eastl::memory_order_release);
         psyqo::MSF msf(lba + 150);
         CD::Command.send(CD::CDL::SETLOC, itob(msf.m), itob(msf.s), itob(msf.f));
@@ -41,7 +41,10 @@ class RawRead final : public psyqo::CDRomDevice::Action<ReadState> {
 
     // A real drive can go silent, for example while it looks for data on an audio CD. Stop it if nothing arrives for a long time.
     void watch() {
-        if (!m_waiting || frames() - m_since < m_patience) return;
+        if (!m_waiting) return;
+        // Look at the clock last, or a sector that arrives in between seems to come from the future, and that looks like forever.
+        const u32 since = m_since;
+        if (frames() - since < m_patience) return;
         psyqo::Kernel::fastEnterCriticalSection();
         if (m_waiting) m_bad = true, pause();
         psyqo::Kernel::fastLeaveCriticalSection();
@@ -53,7 +56,7 @@ class RawRead final : public psyqo::CDRomDevice::Action<ReadState> {
     u32 m_lba, m_count, m_patience;
     u8 *m_dst, *m_end;
     u32 m_size;
-    bool m_bad;
+    bool m_bad, m_slow;
     bool dataReady(const psyqo::CDRomDevice::Response&) override {
         CD::Ctrl.throwAway();
         CD::DataRequest = 0;  // drops what is left of the previous sector
@@ -102,7 +105,7 @@ class RawRead final : public psyqo::CDRomDevice::Action<ReadState> {
         switch (getState()) {
             case ReadState::SETLOC:
                 setState(ReadState::SETMODE);
-                CD::Command.send(CD::CDL::SETMODE, 0xa0);  // double speed, whole sectors
+                CD::Command.send(CD::CDL::SETMODE, m_slow ? 0x20 : 0xa0);  // single or double speed, whole sectors
                 break;
             case ReadState::SETMODE:
                 setState(ReadState::READ);
@@ -150,7 +153,7 @@ class Single final : public psyqo::CDRomDevice::Action<CommandState> {
 }  // namespace
 
 bool Drive::idle() { s_read.watch(); return cd.isIdle(); }
-void Drive::read(u32 lba, u32 count, void* dst, u32 patience, u8* ring, u32 size) { s_read.start(lba, count, dst, patience, ring, size); }
+void Drive::read(u32 lba, u32 count, void* dst, u32 patience, u8* ring, u32 size, bool slow) { s_read.start(lba, count, dst, patience, ring, size, slow); }
 u32 Drive::done() { return s_read.m_done; }
 bool Drive::ok() { return s_ok; }
 void Drive::cancel() { s_read.m_cancel = true; }

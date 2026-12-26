@@ -354,7 +354,7 @@ void Visual::turn() {
     // a picture takes 5 ms. With no sound at all there is nothing to disturb.
     const u32 ahead = Sound::ahead();
     const bool file = Player::state() == Player::PLAYING && Player::now().type != Entry::TRACK;
-    if (frames() - s_drawn < (file && ahead < Sound::rate() / 2 ? 4 : 2) || (file && ahead && ahead < Sound::rate() / 10)) return;
+    if (frames() - s_drawn < (file && ahead < Sound::rate() / 2 ? 4 : 2) || (file && Sound::running() && ahead < Sound::rate() / 10)) return;
     const auto [scene, line1, line2, at, all] = s_what;
     s_drawn = frames();
     s_time++;

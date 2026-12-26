@@ -25,6 +25,8 @@ enum { NONE, READ, STALE, STATUS, SIDE } s_job;     // STALE: a read whose data 
 // n + sideShift would go: as far ahead of the music as possible. So the music has to stop at sideFrom + sideShift for now.
 u32 s_sideFrom, s_sideHave, s_sideEnd, s_sideShift, s_sideBase, s_sideTries;
 bool s_lend, s_spare;                               // spare: someone is calling spare()
+u32 s_trouble;                                      // failures since a read went well. One can be chance; from the second on, try single speed.
+                                                    // Not sooner: that is too slow for a WAV.
 bool s_hold, s_filling, s_failed, s_lid = true;     // the lid: open until the drive says otherwise
 u32 s_looked = -1000;
 
@@ -38,6 +40,7 @@ void seek(u32 sector) {
 u32 sectors() { return (s_size + 2047) / 2048; }
 
 void readFailed() {
+    s_trouble++;
     if (Drive::done()) s_tries = 0;                 // got further than last time
     else if (++s_tries == 4) {                      // a scratch: play silence or a glitch there, but go on
         memset(s_ring + s_have++ % SECTORS * 2048, 0, 2048);
@@ -105,7 +108,10 @@ void Stream::poll() {
     }
     if (s_job == READ) {
         if (!Drive::ok()) readFailed();
-        else if (s_count) s_lost = 0;
+        else if (s_count) {
+            s_lost = 0;
+            if (Drive::done() == s_count) s_trouble = 0;
+        }
     }
     if (COVERS && s_job == SIDE) {
         if (Drive::done()) s_sideTries = 0;
@@ -141,7 +147,8 @@ void Stream::poll() {
     if (s_count > left) s_count = left;
     s_base = s_have, s_job = READ;
     if (s_base + s_count > s_from + SECTORS) s_from = s_base + s_count - SECTORS;
-    Drive::read(s_lba + s_base, s_count, s_ring + s_base % SECTORS * 2048);
+    // A drive that has lost its way can stay silent for good: ask again after 3 s, then wait longer each time.
+    Drive::read(s_lba + s_base, s_count, s_ring + s_base % SECTORS * 2048, 180 + 120 * s_tries, nullptr, 0, s_trouble > 1);
 }
 
 const u8* Stream::get(u32 pos, u32& avail) {

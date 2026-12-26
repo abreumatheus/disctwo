@@ -175,6 +175,7 @@ void Sound::finish() {
 }
 u32 Sound::pushed() { return s_pushed; }
 u32 Sound::played() { return s_played < s_pushed ? s_played : s_pushed; }
+bool Sound::running() { return s_running; }
 bool Sound::finished() { return s_finish && !s_running && s_have < OUT_UNIT + 3 && s_played >= s_pushed; }
 u32 Sound::ahead() { return s_written - s_played; }
 u32 Sound::rate() { return s_rate; }
