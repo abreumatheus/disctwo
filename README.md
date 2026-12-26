@@ -147,7 +147,13 @@ Put a `playlist.m3u` in the root of the disc, one song per line, and disctwo pla
     Brothers in Arms/02 - Money For Nothing.flac
     Singles/Sultans Of Swing.mp3
 
-Most music players can export one. Make sure it uses relative paths. `/` and `\` both work, capitals don't matter, and the text can be
+The list shows the names of the files. To show something else, put an `#EXTINF` line before a song: seconds, a comma and the name. Many
+programs write these already.
+
+    #EXTINF:421,01 - Brothers In Arms
+    Brothers in Arms/09 - Brothers In Arms.flac
+
+Most music players can export a playlist. Make sure it uses relative paths. `/` and `\` both work, capitals don't matter, and the text can be
 UTF-8 or Latin-1. Songs that aren't on the disc are left out.
 
 What won't play is listed under [Limits](#limits).
@@ -157,7 +163,7 @@ What won't play is listed under [Limits](#limits).
 | Button | |
 |---|---|
 | X | Play, or open a folder |
-| Circle | Up one folder. From the root it goes to the playlist, if there is one |
+| Circle | Up one folder. From the root it goes to the playlist, if there is one. You can also open "Playlist" at the top of the list there |
 | Triangle | Repeat one, repeat all, shuffle, off |
 | Square | Show or close the help |
 | Up, Down | Move by one line |
@@ -194,7 +200,7 @@ You need Docker, and Python 3 for the memory cards. No BIOS dump is needed.
     ./build.sh player                    # boot CDs: build/disctwo.cue and build/disctwo-pal.cue
     python3 tools/mkcard.py              # memory cards: build/card/full and build/card/lite
     ./tools/ps2/build.sh                 # CARD2: build/ps2
-    python3 tools/release.py 1.3.0       # all of the above as zip files: build/release
+    python3 tools/release.py 1.4.0       # all of the above as zip files: build/release
     python3 tools/release.py card2 1.0.1 # only CARD2
 
 `tools/ps2/build.sh` includes the lite image for the SCPH-1001 v2.2, slot 2. For another one, give it the path of the
