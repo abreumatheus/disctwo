@@ -26,6 +26,6 @@ bool open(void (*wait)(), void (*nap)());
 bool root(List& l, void (*wait)());                     // the disc's top level, including audio tracks
 bool folder(List& l, u32 lba, u32 size, const char* title, void (*wait)());
 // Look for playlist.m3u and find its songs, which takes the memory of Stream. If it has any, folder() gives them for
-// the sector number that this returns; 0 if not. Uses `l` as a workspace.
+// the sector number that this returns, and the top level begins with it; 0 if not. Uses `l` as a workspace.
 u32 playlist(List& l, void (*wait)());
 }  // namespace Catalog

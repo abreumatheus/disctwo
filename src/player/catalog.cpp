@@ -136,12 +136,19 @@ u32 Catalog::playlist(List& l, void (*wait)()) {
     if (!::read(s_playLba, (s_playSize + 2047) / 2048, wait, text)) return 0;
     text[s_playSize] = 0;
 
-    // First every song is a FOLDER, with its line for the sector number. Then read each folder once and see which songs are in it.
-    u32 songs = 0;
+    // First every song is a FOLDER, with its line for the sector number, and for the size where its name is, from the line "#EXTINF:seconds,name"
+    // before it, or an empty one. Then read each folder once and see which songs are in it.
+    const u32 none = s_playSize;                    // the 0 at the end
+    u32 songs = 0, named = none;
     for (u32 at = memcmp(text, "\xef\xbb\xbf", 3) ? 0 : 3; text[at] && songs < sizeof s_play.e / sizeof *s_play.e;) {
         const u32 line = at;
-        for (; text[at] && text[at] != '\r' && text[at] != '\n'; at++) if (text[at] == '\\') text[at] = '/';
-        if (at > line && text[line] != '#') s_play.e[songs++] = {Entry::FOLDER, 0, line, 1};
+        const bool info = !memcmp(text + at, "#EXTINF:", 8);
+        if (info) named = none;
+        for (; text[at] && text[at] != '\r' && text[at] != '\n'; at++) {
+            if (text[at] == '\\' && text[line] != '#') text[at] = '/';
+            if (info && named == none && text[at] == ',') named = at + 1;
+        }
+        if (at > line && text[line] != '#') s_play.e[songs++] = {Entry::FOLDER, 0, line, named}, named = none;
         if (text[at]) text[at++] = 0;
     }
     for (u32 i = 0; i < songs; i++) {
@@ -157,12 +164,16 @@ u32 Catalog::playlist(List& l, void (*wait)()) {
             Text t(name, sizeof name);
             decode(t, other + n, length(other + n));
             const auto type = kind(t);
+            const u8* title = text + e.size;
+            while (*title == ' ') title++;
             e.size = 0;
             for (u32 k = 0; type && k < l.count; k++) {
-                const u32 len = strlen(l.name(k)) + 1;
-                if (l.e[k].type != type || !same(l.name(k), name) || s_play.used + len > sizeof s_play.names) continue;
-                memcpy(s_play.names + s_play.used, l.name(k), len);
-                e = l.e[k], e.name = s_play.used, s_play.used += len;
+                const u32 most = *title ? sizeof s_play.names / 1000 : 128;        // so 1000 given names fit; the screen shows less of them
+                if (l.e[k].type != type || !same(l.name(k), name) || s_play.used + most > sizeof s_play.names) continue;
+                Text to(s_play.names + s_play.used, most);
+                if (*title) decode(to, title, length(title));
+                else to.latin1(reinterpret_cast<const u8*>(l.name(k)), ~0u);
+                e = l.e[k], e.name = s_play.used, s_play.used += to.n + 1;
                 break;
             }
         }
@@ -234,6 +245,8 @@ bool Catalog::folder(List& l, u32 lba, u32 size, const char* title, void (*wait)
     if (s_play.count && lba == s_play.lba) return memcpy(&l, &s_play, sizeof l), true;
     l.count = l.used = 0, l.lba = lba;
     copy(l.title, title);
+    if (lba == s_rootLba && s_play.count) add(l, Entry::FOLDER, s_play.lba, 0, "Playlist");
+    const u32 first = l.count;                      // it stays at the top
     for (u32 left = (size + 2047) / 2048; left;) {
         const u32 n = left < 8 ? left : 8;
         if (!::read(lba, n, wait)) return false;
@@ -242,7 +255,7 @@ bool Catalog::folder(List& l, u32 lba, u32 size, const char* title, void (*wait)
                 if (s_buf[o + 32] > 1 || s_buf[o + 33] > 1) addRecord(l, s_buf + o);        // names 0 and 1 are this folder and its parent
         lba += n, left -= n;
     }
-    eastl::shell_sort(l.e, l.e + l.count, [&l](const Entry& a, const Entry& b) {
+    eastl::shell_sort(l.e + first, l.e + l.count, [&l](const Entry& a, const Entry& b) {
         if ((a.type == Entry::FOLDER) != (b.type == Entry::FOLDER)) return a.type == Entry::FOLDER;
         return compare(l.names + a.name, l.names + b.name) < 0;
     });

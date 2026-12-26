@@ -158,7 +158,7 @@ void App::mount() {
     autoplay();
 }
 
-// Show it. It isn't in any folder, but O leads to the top level and back.
+// Show it. It is the first entry of the top level, where O leads to it as well.
 bool App::playlist() {
     m_path[0].selected = m_selected;
     m_path[1].lba = m_playlist;
@@ -170,7 +170,7 @@ bool App::playlist() {
 void App::autoplay() {
     if (play(-1)) return;
     for (int i = 0; !m_pressed && !Stream::lidOpen();) {
-        if (i < int(s_list.count) && s_list.e[i].type == Entry::FOLDER && m_depth + 1 < DEEP) {
+        if (i < int(s_list.count) && s_list.e[i].type == Entry::FOLDER && s_list.e[i].lba != m_playlist && m_depth + 1 < DEEP) {
             if (!open(i) || play(-1)) return;
             i = 0;
         } else {
@@ -200,6 +200,7 @@ bool App::enter(int depth) {
 }
 bool App::open(int index) {
     const Entry e = s_list.e[index];
+    if (e.lba == m_playlist) return playlist();
     auto& f = m_path[m_depth + 1];
     m_path[m_depth].selected = index;
     f.lba = e.lba, f.size = e.size;
