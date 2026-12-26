@@ -78,7 +78,7 @@ class Console:
     def track(self):                # state, title, position in seconds, as on screen
         self.look(); t = self.get('s_t', look=False) & 0x1fffff; text = lambda o, n: self.ram[t + o:t + o + n].split(b'\0')[0].decode('latin1')
         state, played = self.get('s_state', look=False), self.get('s_played', look=False); both = SYMS['s_tracks'] & 0x1fffff
-        if state and played < struct.unpack_from('<I', self.ram, t + 248)[0]: t = 2 * both + 272 - t      # the next one is being decoded, the other one is heard
+        if state and played < struct.unpack_from('<I', self.ram, t + 248)[0]: t = 2 * both + 276 - t      # the next one is being decoded, the other one is heard
         index, rate, seconds, start, base = struct.unpack_from('<5I', self.ram, t + 236)
         return dict(state=state, title=text(0, 64), artist=text(64, 64), album=text(128, 64), format=text(192, 40), index=index, rate=rate, seconds=seconds, at=(base + played - start) / (rate or 1))     # 0 while a track is being opened
     def picture(self, x, y, w, h):  # part of video memory
@@ -253,6 +253,26 @@ def covers(d, name):
     open(m + '/7.mp3', 'wb').write(id3(3, [('APIC', pic(big)[:100] + bytes(5000))]) + short); open(m + '/8.mp3', 'wb').write(id3(2, [('PIC', b'\0JPG\3\0' + read(old)), ('TT2', b'\0Eighth')]) + mp3)
     wav(m + '/Sub folder/inside.wav', c); disc(d, 'COVERS', m); e = Console(d, name, 'COVERS.cue'); e.swap(); return e, a, big_, png_, wide_, old_
 
+def tim(d):
+    """TIM covers: there with the music, and only loaded again when the picture is another one."""
+    m = d + '/m'; os.makedirs(m); x = [music(s, 80 + s) for s in (9, 10, 11, 12, 8)]
+    def pic(i, w=144):              # the first rows are black in all of them
+        r = np.random.default_rng(i).integers(0, 32768, (w, w)).astype('<u2'); r[:20] = 0; open(f'{d}/{i}.tim', 'wb').write(struct.pack('<5I', 16, 2, 12 + w * w * 2, 0, w | w << 16) + r.tobytes()); return r
+    raw = [pic(0), pic(1), pic(2)]; pic(3, 160); art = [0, 0, 1, 2, 2]; read = lambda f: open(f, 'rb').read()
+    for i, a in enumerate(art):
+        wav(f'{d}/{i}.wav', x[i])
+        if i < 3: run('lame', '-t', '-b', '320', f'{d}/{i}.wav', f'{d}/{i}.mp3'); open(f'{m}/{i}.mp3', 'wb').write(id3(3, [('TIT2', b'\0Song %d' % i), ('APIC', b'\0image/tim\0\3\0' + read(f'{d}/{a}.tim'))], i == 2) + read(f'{d}/{i}.mp3'))
+        else: run('flac', '-s', '--picture', f'3|image/tim||144x144x16|{d}/{a}.tim', '-o', f'{m}/{i}.flac', f'{d}/{i}.wav')
+    wav(d + '/5.wav', music(4, 90)); run('flac', '-s', '--picture', f'3|image/tim||160x160x16|{d}/3.tim', '-o', m + '/5.flac', d + '/5.wav')
+    disc(d, 'TIM', m); e = Console(d, 'tim', 'TIM.cue'); e.swap(); since = None
+    for i, a in enumerate(art):
+        e.until(lambda: e.track()['index'] == i, 30, .1); at = e.track()['at']; same = i and a == art[i - 1]
+        if same: assert e.seen(raw[a]) and e.get('s_since', look=False) == since, 'loaded again'
+        else: e.until(lambda: e.seen(raw[a]), 10, .1)
+        since = e.get('s_since', look=False); print('   song %d: %s, seen %.1f s into it' % (i + 1, 'kept' if same else 'loaded', e.track()['at'])); e.snap(str(i + 1))
+    e.until(lambda: e.track()['index'] == 5 and e.get('s_do') == 4, 30, .1); e.snap('too large'); e.press('l1'); e.until(lambda: e.track()['index'] == 4 and e.seen(raw[2]), 10, .1)
+    rec = e.stop(); at = [compare(rec, decode(f'{d}/{i}.mp3') if i < 3 else x[i], f'song {i + 1}', 45) for i in range(5)]; print('   decoder too late: %d' % e.under); assert e.under == 0 and at == sorted(at)
+
 def visuals(d):
     """The moving pictures, from while a large cover is loading; the sound stays as it is, and the cover and the list come back."""
     m = d + '/m'; os.mkdir(m); wav(d + '/a.wav', music(70, 23)); run('lame', '-t', '-b', '320', d + '/a.wav', d + '/a.mp3'); read = lambda f: open(f, 'rb').read()
@@ -262,7 +282,9 @@ def visuals(d):
     for name in 'tunnel', 'flower', 'globe':
         e.press('right'); time.sleep(1); a, f = e.get('s_time'), e.get('frames'); time.sleep(3); e.snap(name); a, f = e.get('s_time') - a, e.get('frames') - f
         print('   %s: %.0f pictures per second' % (name, a * 60 / f)); assert a * 60 / f > 18 and e.get('s_do') == 2
-        both = [e.picture(0, y, 320, 200) for y in (0, 256)]; assert (both[0] != both[1]).any() and all((p != 0).sum() > 500 for p in both)
+        def drawn():                # not yet, if one of them was just being drawn
+            e.look(); both = [e.picture(0, y, 320, 200) for y in (0, 256)]; return (both[0] != both[1]).any() and all((p != 0).sum() > 500 for p in both)
+        e.until(drawn, 2, .1)
     e.press('right'); e.until(lambda: e.get('s_do') == 3, 30); time.sleep(1); e.snap('cover'); a = e.get('s_time'); time.sleep(1); assert e.get('s_time') == a
     e.press('left'); time.sleep(1); assert e.get('s_time') > a; e.press('square'); time.sleep(.7); e.snap('help'); e.press('square'); e.press('up'); time.sleep(1); e.snap('list'); a = e.get('s_time'); time.sleep(.5); assert e.get('s_time') == a
     e.until(lambda: e.track()['at'] > 31, 30, .5); e.press('start', 'select'); time.sleep(1); e.snap('paused'); e.press('right'); time.sleep(.7); e.snap('back'); e.look()       # paused, the clock doesn't draw the screen again
@@ -362,5 +384,5 @@ if __name__ == '__main__':
             r = 'ok'
         except Exception as x: failed.append(f.__name__); import traceback; r = 'FAILED ' + ''.join(traceback.format_exc()[-1500:])
         print(f.__name__ + ':', r, flush=True)
-    todo = [f for f in (files, *([] if V else [cover, cover2, cover3, visuals]), low, playlist, order, ordercd, audio, loud, mixed, flac, mp3, wave, skip, lid, bad) if not sys.argv[1:] or f.__name__ in sys.argv[1:]]
+    todo = [f for f in (files, *([] if V else [cover, cover2, cover3, tim, visuals]), low, playlist, order, ordercd, audio, loud, mixed, flac, mp3, wave, skip, lid, bad) if not sys.argv[1:] or f.__name__ in sys.argv[1:]]
     ts = [threading.Thread(target=go, args=(f,)) for f in todo]; [(t.start(), time.sleep(.3)) for t in ts]; [t.join() for t in ts]; sys.exit(bool(failed))

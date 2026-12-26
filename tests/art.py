@@ -1,4 +1,4 @@
-"""Cover decoder: every kind of JPEG and PNG against ImageMagick, then damaged files. See art.sh."""
+"""Cover decoder: every kind of JPEG and PNG against ImageMagick, TIMs against their pixels, then damaged files. See art.sh."""
 import os, random, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
@@ -11,7 +11,7 @@ def picture(w, h, grey=False):      # soft shapes, edges and a little noise
     p[(x - .5) ** 2 + (y - .4) ** 2 < .05] = (230, 40, 30); p[(abs(x - .3) < .1) & (y > .6)] = (20, 60, 200); p += r.normal(0, 6, p.shape)
     f = f'{D}/{w}x{h}.ppm'; open(f, 'wb').write(b'P6 %d %d 255\n' % (w, h) + p.clip(0, 255).astype('u1').tobytes()); return f
 def decode(f, piece=8192):
-    p = subprocess.run(['build/art-test', '1' if f.endswith('jpg') else '2', f, str(piece)], capture_output=True, timeout=60, env={'ASAN_OPTIONS': 'detect_leaks=0'})      # it allocates nothing, and the leak check is slow
+    p = subprocess.run(['build/art-test', {'jpg': '1', 'png': '2', 'tim': '3'}[f[-3:]], f, str(piece)], capture_output=True, timeout=60, env={'ASAN_OPTIONS': 'detect_leaks=0'})      # it allocates nothing, and the leak check is slow
     if p.returncode: raise AssertionError(f'{f}: crashed: ' + p.stderr.decode()[-1500:])
     return p.stderr.decode().split(), p.stdout
 def check(name, src, *options, want=None, piece=8192):
@@ -28,6 +28,9 @@ def check(name, src, *options, want=None, piece=8192):
     ys, xs = pick(h, H), pick(w, W); ref = sum(full[ys[:, j]][:, xs[:, k]] for j in range(3) for k in range(3)) / 9
     e = abs(got - ref).mean(); shape = abs(w / h - W / H) < .03 * W / H and max(w, h) == T
     return f'{name:22} {w}x{h} from {W}x{H}, {info[3]} read, off by {e:.1f} of 255', shape and e < (5.5 if n == 1 and f.endswith('png') else 9)
+def tim(w, h, want=None, flags=2, cut=0, piece=8192):
+    f = f'{D}/{w}x{h}-{flags}-{cut}-{piece}.tim'; p = np.random.default_rng(w * h).integers(0, 65536, (h, w)).astype('<u2'); open(f, 'wb').write((np.array([16, flags, 12 + w * h * 2, 0, w | h << 16], '<u4').tobytes() + p.tobytes())[:20 + w * h * 2 - cut])
+    info, d = decode(f, piece); return f'{os.path.basename(f):22} {" ".join(info)}', info[0] == want if want else info[:2] == [str(w & ~1), str(h)] and d == (p[:, :w & ~1] | 0x8000).tobytes()
 def damaged(seed):
     r = random.Random(seed); f = f'{D}/' + SEEDS[seed % len(SEEDS)]; d = bytearray(open(f, 'rb').read())
     if seed % 3 == 0: d = d[:r.randrange(len(d))]
@@ -48,9 +51,11 @@ if __name__ == '__main__':
     with ThreadPoolExecutor(6) as pool:
         for text, good in [f.result() for f in [pool.submit(check, *j) for j in jobs] + [pool.submit(check, n, s, *o, want=w) for n, s, w, *o in refused] + [pool.submit(check, 'pieces.' + k, a, piece=333) for k in ('jpg', 'png')]]:
             print(' ', text, '' if good else '  <-- WRONG'); ok &= good
+        for t in ((144, 144), (144, 96), (99, 144), (2, 1), (145, 10, 'big'), (64, 64, 'bad', 8), (144, 144, 'bad', 2, 1), (144, 144, None, 2, 0, 777)):
+            text, good = tim(*t); print(' ', text, '' if good else '  <-- WRONG'); ok &= good
         # restart markers: ffmpeg's encoder writes them between slices
         run('ffmpeg', '-v', 'error', '-i', a, '-c:v', 'mjpeg', '-slices', '8', '-pix_fmt', 'yuvj420p', '-threads', '8', D + '/restart0.jpg'); assert b'\xff\xdd' in open(D + '/restart0.jpg', 'rb').read()
         run('cp', D + '/restart0.jpg', D + '/r.jpg'); i, d = decode(D + '/r.jpg'); j, e = decode(D + '/420.jpg'); e = abs((np.frombuffer(d, '<u2') & 31).astype(int) - (np.frombuffer(e, '<u2') & 31)).mean(); print(f'  restart markers         {i[0]}x{i[1]}, off by {e:.1f} of 31'); ok &= e < 1.5
-        SEEDS = ['420.jpg', 'p420.jpg', 'r.jpg', 'rgb.png', 'fixed.png', '16colours.png', 'p444.jpg', 'stored.png', 'pgrey.jpg', '444.jpg', 'paeth.png']
+        SEEDS = ['420.jpg', 'p420.jpg', 'r.jpg', 'rgb.png', 'fixed.png', '16colours.png', 'p444.jpg', 'stored.png', 'pgrey.jpg', '444.jpg', 'paeth.png', '144x144-2-0-8192.tim']
         n = int(sys.argv[1]) if len(sys.argv) > 1 else 1500; shown = sum(pool.map(damaged, range(n)))
     print(f'  {n} damaged files: no crash; {shown} still gave a picture'); print('art:', 'ok' if ok else 'FAILED'); sys.exit(not ok)

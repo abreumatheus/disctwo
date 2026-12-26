@@ -740,11 +740,31 @@ static u32 jpeg_progress(void) {
   return j_state == J_SCAN ? j_y * 100 / s_mh : 0;
 }
 
+/* ---- TIM: a short header, then the pixels as the console wants them */
+static int tim_step(void) {
+  u32 i;
+  if (!s_fh) {
+    const u32 *const h = (const u32 *)ip;
+    if (iend - ip < 20 || h[0] != 0x10 || h[1] != 2) return ART_BAD;       /* 2: 16 bits, no palette */
+    s_fw = h[4] & 0xffff; s_fh = h[4] >> 16;
+    if (s_fw > ART_SIDE || s_fh > ART_SIDE) return ART_BIG;
+    if (s_fw < 2 || !s_fh) return ART_BAD;
+    s_w = s_fw & ~1; s_h = s_fh; ip += 20;
+    return ART_MORE;
+  }
+  if (iend - ip < s_fw * 2) return ART_BAD;
+  static u16 row[ART_SIDE] __attribute__((aligned(4)));
+  for (i = 0; i < s_w; i++) row[i] = 0x8000 | ((const u16 *)ip)[i];
+  ip += s_fw * 2;
+  art_row(s_out++, row, s_w);
+  return s_out == s_h ? ART_DONE : ART_MORE;
+}
+
 /* ---- */
 void art_open(int kind, u32 size) {
   s_kind = kind; s_size = size; s_eof = s_stop = s_fed = s_max = s_used = s_out = 0; s_w = 2; s_h = 1;
   ip = iend = s_in;
-  if (kind == ART_PNG) png_open(); else jpeg_open();
+  if (kind == ART_PNG) png_open(); else if (kind == ART_JPEG) jpeg_open(); else s_fh = 0;
 }
 u32 art_feed(const u8 *p, u32 n) {
   const u32 left = iend - ip;
@@ -759,12 +779,12 @@ void art_end(void) { if (!s_eof) memset((u8 *)iend, 0, PAD); s_eof = 1; }
 int art_step(void) {
   if (s_stop) return s_stop;
   if (iend - ip < NEED && !s_eof && !(s_kind == ART_JPEG && j_state == J_SHOW)) return ART_FEED;
-  const int r = s_kind == ART_PNG ? png_step() : jpeg_step();
+  const int r = s_kind == ART_PNG ? png_step() : s_kind == ART_JPEG ? jpeg_step() : tim_step();
   if (r >= ART_DONE) s_stop = r;
   return r;
 }
 u32 art_progress(void) {
-  u32 p = s_kind == ART_PNG ? png_progress() : jpeg_progress();
+  u32 p = s_kind == ART_PNG ? png_progress() : s_kind == ART_JPEG ? jpeg_progress() : s_out * 100 / s_h;
   if (p > 100) p = 100;
   return s_max = p > s_max ? p : s_max;
 }

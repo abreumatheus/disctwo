@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "app.hh"
+#include "cover.hh"
 #include "drive.hh"
 #include "psyqo/msf.hh"
 #include "psyqo/xprintf.h"
@@ -73,8 +74,13 @@ void foundArt(u32 pos, u32 n, bool front, bool unsync) {
     // Look for its first bytes: that is simpler than the texts in front of it, which come in four encodings.
     for (u32 i = 0; p && i + 4 <= look; i++) {
         const bool jpeg = p[i] == 0xff && p[i + 1] == 0xd8 && p[i + 2] == 0xff;
-        if (!jpeg && memcmp(p + i, "\x89PNG", 4)) continue;
-        s_t->art = pos + i, s_t->artSize = n - i < s_size - pos - i ? n - i : s_size - pos - i, s_t->artKind = jpeg ? ART_JPEG : ART_PNG, s_t->artFront = front, s_t->artUnsync = unsync;
+        const bool tim = i + 8 <= look && !memcmp(p + i, "\x10\0\0", 4) && p[i + 4] < 16 && !p[i + 5] && !p[i + 6] && !p[i + 7];
+        if (!jpeg && !tim && memcmp(p + i, "\x89PNG", 4)) continue;
+        s_t->art = pos + i, s_t->artSize = n - i < s_size - pos - i ? n - i : s_size - pos - i, s_t->artKind = jpeg ? ART_JPEG : tim ? ART_TIM : ART_PNG, s_t->artFront = front, s_t->artUnsync = unsync;
+        // TIMs all have the same size and can start with the same rows, so look at all of it. It comes before the music anyway.
+        const u32 all = !tim ? 0 : s_t->artSize < 65536 ? s_t->artSize : 65536;
+        for (u32 at = 0, m; at < all && (p = need(s_t->art + at, m = all - at < 2048 ? all - at : 2048)); at += m)
+            for (u32 k = 0; k < m; k++) s_t->artSum = s_t->artSum * 31 + p[k];
         return;
     }
 }
@@ -370,6 +376,7 @@ bool open(u32 index) {
     }
     if (!s_t->title[0]) copy(s_t->title, Player::list.name(index));
     if (e.type == Entry::TRACK) s_t->seconds = e.size / 75, copy(s_t->format, "CD audio");
+    if (s_state == Player::STOPPED) Cover::now(*s_t);
     if (s_state != Player::STOPPED && (e.type == Entry::TRACK || s_t->rate != Sound::rate())) {
         Sound::finish();                            // can't follow the previous track without a break
         s_t->start = ~0u, s_waiting = true;

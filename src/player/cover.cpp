@@ -36,6 +36,12 @@ const u8* get(u32& n) {
     return p;
 }
 
+void start(u32 sum) {
+    s_haveSize = s_size, s_haveSum = sum, s_haveBad = true, s_was255 = false;      // bad until it is finished
+    s_do = DECODE, s_at = 0;
+    art_open(s_kind, s_size);
+}
+
 // Collect s_head. Is it the picture we have?
 void check() {
     s_first = s_size < sizeof s_head ? s_size : sizeof s_head;
@@ -50,9 +56,7 @@ void check() {
     u32 sum = s_kind;
     for (u32 i = 0; i < s_first; i++) sum = sum * 31 + s_head[i];
     if (same() && sum == s_haveSum) return done(s_haveBad);
-    s_haveSize = s_size, s_haveSum = sum, s_haveBad = true, s_was255 = false;      // bad until it is finished
-    s_do = DECODE, s_at = 0;
-    art_open(s_kind, s_size);
+    start(sum);
 }
 
 // Give the decoder some of the n bytes at p, without the zeros that unsynchronisation puts after each 255. Returns how many it took.
@@ -88,8 +92,15 @@ void Cover::show(const Track* t) {
     Stream::spareStop();
     if (!any) return;
     s_file = t->file, s_art = t->art, s_size = t->artSize, s_kind = t->artKind, s_unsync = t->artUnsync;
-    s_at = 0;
-    s_do = CHECK;
+    s_at = s_first = 0;
+    if (s_kind != ART_TIM) s_do = CHECK;
+    else if (same() && s_haveSum == t->artSum) done(s_haveBad);
+    else start(t->artSum);
+}
+void Cover::now(const Track& t) {
+    if (!t.artSize || t.artKind != ART_TIM) return;
+    show(&t);
+    do poll(); while (s_do == DECODE && !s_dry);
 }
 
 bool Cover::busy() { return s_do == DECODE && !s_dry && Player::state() == Player::PLAYING && !hurry(); }
@@ -112,7 +123,7 @@ void Cover::poll() {
                 }
                 break;
             case ART_DONE: done(false), s_since = frames(); return;
-            case ART_BIG: return fail(s_kind == ART_PNG ? "Cover is larger than 1000x1000" : "Cover is larger than 1500x1500");
+            case ART_BIG: return fail(s_kind == ART_TIM ? "Cover is larger than 144x144" : s_kind == ART_PNG ? "Cover is larger than 1000x1000" : "Cover is larger than 1500x1500");
             default: return fail("Can't show this cover");
         }
     }

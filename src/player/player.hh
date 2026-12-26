@@ -9,8 +9,9 @@ struct Track {
     u32 rate, seconds;      // seconds: length, 0 if unknown
     u32 start, base;        // Sound's sample number `start` is the track's sample number `base`
     u32 file, art, artSize; // sector of the file; where the cover is in it and its size in bytes, 0 if there is none
-    u8 artKind;             // ART_JPEG or ART_PNG
+    u8 artKind;             // ART_JPEG, ART_PNG or ART_TIM
     bool artFront, artUnsync;       // marked as the front cover; has a 0 after each 255, which isn't part of it
+    u32 artSum;             // ART_TIM: checksum, tells if the next song has the same one
 };
 
 namespace Player {
