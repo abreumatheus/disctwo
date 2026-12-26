@@ -192,6 +192,10 @@ off the end of each song.
 
 Something else? [Open an issue](https://github.com/abreumatheus/disctwo/issues) with your console model and which version you used.
 
+## Support
+
+disctwo is free and open source. If you enjoy it, you can [buy me a coffee](https://ko-fi.com/matheusabreu).
+
 ## Building
 
 You need Docker, and Python 3 for the memory cards. No BIOS dump is needed.
