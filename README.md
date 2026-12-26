@@ -125,8 +125,12 @@ once disctwo is running.
 
 ## Making a music disc
 
-The easiest way is the **[disc maker](https://abreumatheus.github.io/disctwo/make/)**, a page that runs in your browser. Add your songs, edit their
-tags and covers, put them in order, and save a `.cue` and a `.bin`. Burn the `.cue` to a CD-R at low speed, as for the [boot CD](#boot-cd).
+The easiest way is the **[disc maker](https://abreumatheus.github.io/disctwo/make/)**, a page that runs in your browser. It turns
+your covers into TIM, the PlayStation's own picture format, so they show up as soon as a song starts instead of loading while it plays. That
+needs disctwo 1.3.0 or newer, and lite has no covers.
+
+Add your songs, edit their tags and covers, put them in order, and save a `.cue` and a `.bin`. Burn the `.cue` to a CD-R at low speed, as for
+the [boot CD](#boot-cd).
 
 To do it yourself, burn your files to a CD-R as a data disc. A 700 MB disc fits about 5 hours of 320 kbps MP3 or a little under 2 hours of FLAC.
 
