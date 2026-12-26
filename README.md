@@ -12,7 +12,7 @@ or a boot CD, then swap in your music. If your files have covers in their tags, 
 - Plays 16-bit FLAC, MP3 up to 320 kbps (CBR or VBR, stereo or mono), 16-bit WAV and audio CDs. Files can be 8 to 48 kHz.
 - No gaps between tracks.
 - 16-bit stereo out of a sound chip whose voices only play 4-bit samples. [Here is how](#how-16-bit-sound-comes-out).
-- Cover art: JPEG up to 1500 x 1500 and PNG up to 1000 x 1000.
+- Cover art: JPEG up to 1500 x 1500 and PNG up to 1000 x 1000. Or TIM, the console's own format, which shows up right away.
 - Three visuals that move to the music: Tunnel, Flower and Globe. Press Left or Right while a song is on screen.
 - Discs start playing as soon as they are read. Swap them whenever you like.
 - Folder browsing while a song plays, playlists, repeat, shuffle and 10 second jumps.
@@ -79,8 +79,7 @@ PlayStation, because PS2 mode can damage the console. Then select Card 1, Channe
 everything it writes, and checks the whole card again at the end. You need a PS2 that runs homebrew, a controller and a USB drive formatted as FAT32.
 
 1. Download [CARD2](https://github.com/abreumatheus/disctwo/releases/download/card2-v1.0.1/CARD2-1.0.1.zip). Copy its
-   `CARD2.ELF` and your `.mcr` file to the root of the USB drive. Don't use the CARD2 inside `disctwo-1.2.0-memory-card.zip`: it is older and
-   can't choose files.
+   `CARD2.ELF` and your `.mcr` file to the root of the USB drive.
 2. Plug the drive into the PS2. Leave memory card slot 2 empty.
 3. Open `mass:/CARD2.ELF` in wLaunchELF.
 4. When the menu shows up, put the PS1 card in slot 2 of the PS2. This is always slot 2, whichever slot your image is for.
@@ -132,6 +131,8 @@ Burn your files to a CD-R as a data disc. A 700 MB disc fits about 5 hours of 32
 - Single session, finalised.
 - Use folders if you like. disctwo starts with the first one that has music in it.
 - Covers have to be in the tags. A `cover.jpg` in the folder is ignored.
+- For covers that show up right away, put a 16-bit TIM of up to 144 x 144 in the tags instead of a JPEG. Phones and computers usually won't show those, so do
+  it on a copy of your music.
 
 Put a `playlist.m3u` in the root of the disc, one song per line, and disctwo plays that first:
 
@@ -173,6 +174,7 @@ off the end of each song.
 | CARD2 says "64 KiB mirror" | The card only has half the storage it claims. Write lite to it instead |
 | The boot CD does not start | Your console needs a modchip or something like Tonyhax for this. Without one, use the memory card. With one, check that you burned the right disc for your console, and try a lower speed |
 | "No disc that I can read." | Make sure the disc is finalised and is ISO 9660. If an audio CD plays fine, burn the CD-R again at a lower speed |
+| The music stops for a few seconds, always in the same songs | The console has trouble reading that part of the disc. Burn it again, at a lower speed if you can |
 | No cover | It has to be in the tags and within the [size limits](#limits). Lite has no covers |
 
 Something else? [Open an issue](https://github.com/abreumatheus/disctwo/issues) with your console model and which version you used.
@@ -185,7 +187,7 @@ You need Docker, and Python 3 for the memory cards. No BIOS dump is needed.
     ./build.sh player                    # boot CDs: build/disctwo.cue and build/disctwo-pal.cue
     python3 tools/mkcard.py              # memory cards: build/card/full and build/card/lite
     ./tools/ps2/build.sh                 # CARD2: build/ps2
-    python3 tools/release.py 1.2.0       # all of the above as zip files: build/release
+    python3 tools/release.py 1.3.0       # all of the above as zip files: build/release
     python3 tools/release.py card2 1.0.1 # only CARD2
 
 `tools/ps2/build.sh` includes the lite image for the SCPH-1001 v2.2, slot 2. For another one, give it the path of the
@@ -196,7 +198,7 @@ You need Docker, and Python 3 for the memory cards. No BIOS dump is needed.
 | `src/ps1` | For the benchmark, which uses no SDK: startup code, text output, timer, small libc, GTE/register macros |
 | `src/player` | The player: C++ on [PSYQo](https://github.com/pcsx-redux/nugget/blob/main/psyqo/README.md), the SDK from the PCSX-Redux project |
 | `src/mp3`, `src/flac` | The decoders: C control flow, assembly kernels |
-| `src/art` | JPEG and PNG covers, decoded in small steps between the music |
+| `src/art` | JPEG, PNG and TIM covers, decoded in small steps between the music |
 | `src/spu` | Converts 16-bit samples for the sound chip |
 | `bench` | The benchmark program |
 | `tests` | Accuracy tests, and the player test in the emulator |
@@ -230,7 +232,7 @@ The numbers come from `tools/sim.c`, a PS1 timing simulator written for this pro
     tests/mp3.sh ; tests/mp3-stress.sh   # MP3 accuracy against ffmpeg
     tests/mp3-broken.sh                  # damaged and mid-stream MP3 data; needs both of the above first
     tests/flac.sh                        # FLAC: 11 ffmpeg encodes + 7 random files, all must be bit-exact
-    tests/art.sh                         # covers: generated JPEGs and PNGs against ImageMagick, and damaged ones; needs disctwo-emu, see below
+    tests/art.sh                         # covers: generated JPEGs, PNGs and TIMs against ImageMagick, and damaged ones; needs disctwo-emu, see below
 
     python3 tests/out.py                 # sound output stage against the exact filter
     docker build -t disctwo-emu --target emu tools      # once: Mednafen with a pretend modchip
@@ -293,7 +295,7 @@ Audio CDs take the chip's direct input instead, untouched.
 - Seeking uses the average data rate: exact for constant-rate MP3s and WAVs, a little off in FLACs, and the clock is a little off after
   seeking in variable-rate MP3s.
 - A folder or playlist shows at most 1000 entries. Names are shown in Latin-1; other characters become `?`.
-- Covers: JPEG up to 1500x1500 and PNG up to 1000x1000, not interlaced, from ID3v2 tags and FLAC picture blocks. Not from files such as `cover.jpg`.
+- Covers: JPEG up to 1500x1500 and PNG up to 1000x1000, not interlaced, and 16-bit TIM up to 144x144, from ID3v2 tags and FLAC picture blocks. Not from files such as `cover.jpg`.
 - Interrupt handlers must not touch the GTE or scratchpad, which the decoders use, and need a stack of their own, as the cover decoder's
   is in the scratchpad at times. PSYQo's are fine.
 

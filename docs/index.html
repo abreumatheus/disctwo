@@ -103,7 +103,7 @@ lets the chip add them back together. The result is 16-bit stereo. Audio CDs ski
 <a href="#quality">See the measurements.</a></p>
 
 <h3>Cover art</h3>
-<p>JPEG up to 1500 x 1500 and PNG up to 1000 x 1000.</p>
+<p>JPEG up to 1500 x 1500 and PNG up to 1000 x 1000. Or TIM, the console's own format, which shows up right away.</p>
 
 <h3>Visuals</h3>
 <p>Three visuals that move to the music: Tunnel, Flower and Globe. Press Left or Right while a song is on screen. <a href="#screenshots">See what they look like.</a></p>
@@ -241,7 +241,6 @@ Then select Card 1, Channel 1.</p>
 whole card again at the end. You need a PS2 that runs homebrew, a controller and a USB drive formatted as FAT32.</p>
 <ol>
 <li>Download <a href="https://github.com/abreumatheus/disctwo/releases/download/card2-v1.0.1/CARD2-1.0.1.zip">CARD2</a>. Copy its <tt>CARD2.ELF</tt> and your <tt>.mcr</tt> file to the root of the USB drive.
-Don't use the CARD2 inside <tt>disctwo-1.2.0-memory-card.zip</tt>: it is older and can't choose files.
 <li>Plug the drive into the PS2. Leave memory card slot 2 empty.
 <li>Open <tt>mass:/CARD2.ELF</tt> in wLaunchELF.
 <li>When the menu shows up, put the PS1 card in slot 2 of the PS2. This is always slot 2, whichever slot your image is for.
@@ -288,6 +287,7 @@ The <a href="https://github.com/abreumatheus/disctwo/blob/main/tools/ps2/README.
 <li>Single session, finalised.
 <li>Use folders if you like. disctwo starts with the first one that has music in it.
 <li>Covers have to be in the tags. A <tt>cover.jpg</tt> in the folder is ignored.
+<li>For covers that show up right away, put a 16-bit TIM of up to 144 x 144 in the tags instead of a JPEG. Phones and computers usually won't show those, so do it on a copy of your music.
 </ul>
 <h3>Playlists</h3>
 <p>Put a <tt>playlist.m3u</tt> in the root of the disc, one song per line, and disctwo plays that first:</p>
@@ -325,7 +325,7 @@ Singles/Sultans Of Swing.mp3</pre>
 <ul>
 <li><b>FLAC:</b> 24-bit files. Convert them to 16-bit first. Files made with ffmpeg at compression level 11 or 12 can also be too heavy for the console.
 <li><b>WAV:</b> anything but 16-bit PCM.
-<li><b>Covers:</b> JPEGs over 1500 x 1500, PNGs over 1000 x 1000 and interlaced PNGs. The song still plays, without the picture.
+<li><b>Covers:</b> JPEGs over 1500 x 1500, PNGs over 1000 x 1000, interlaced PNGs, and TIMs that are over 144 x 144 or not 16-bit. The song still plays, without the picture.
 </ul>
 <p>Folders and playlists stop at 1000 entries. Characters outside the Western European set show up as question marks.</p>
 <p>Files are 3 dB quieter than audio CDs. The sound chip dulls the treble, and disctwo needs that headroom to boost it back.</p>
@@ -340,6 +340,7 @@ Singles/Sultans Of Swing.mp3</pre>
 <tr valign="top"><td>CARD2 says "64 KiB mirror"</td><td>The card only has half the storage it claims. Write lite to it instead.</td></tr>
 <tr valign="top"><td>The boot CD does not start</td><td>Your console needs a modchip or something like Tonyhax for this. Without one, use the memory card. With one, check that you burned the right disc for your console, and try a lower speed.</td></tr>
 <tr valign="top"><td>"No disc that I can read."</td><td>Make sure the disc is finalised and is ISO 9660. If an audio CD plays fine, burn the CD-R again at a lower speed.</td></tr>
+<tr valign="top"><td>The music stops for a few seconds, always in the same songs</td><td>The console has trouble reading that part of the disc. Burn it again, at a lower speed if you can.</td></tr>
 <tr valign="top"><td>No cover</td><td>It has to be in the tags and within the <a href="#limits">size limits</a>. Lite has no covers.</td></tr>
 </table>
 <p>Something else? <a href="https://github.com/abreumatheus/disctwo/issues">Open an issue</a> with your console model and which version you used.</p>
