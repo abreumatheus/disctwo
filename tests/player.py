@@ -313,16 +313,20 @@ def low(d):
     assert at_ == sorted(at_) and e.under == 0 and abs(t['at'] - at) < 1.2 and abs(at - p - 23.5) < 3.5 and c.max() > 10 * np.median(c)
 
 def playlist(d):
-    """playlist.m3u sets the order, whatever wrote it; then a disc without one, with its music further down."""
+    """playlist.m3u sets the order and can name the songs, whatever wrote it, and is the first entry of the top level; then a disc without one, with its music further down."""
     m = d + '/m'; os.makedirs(m + '/Album One'); os.makedirs(m + '/\u00c1lbum'); x = [music(5, s) for s in range(30, 35)]; long = 'long name ' * 12
     wav(m + '/\u00c1lbum/tr\u00eas.wav', x[0]); wav(d + '/1.wav', x[1]); wav(d + '/2.wav', x[2]); wav(d + '/3.wav', x[3]); wav(f'{m}/\u00c1lbum/{long}.wav', x[4])
     run('lame', '-b', '320', d + '/1.wav', m + '/root song.mp3'); run('lame', '-b', '320', d + '/2.wav', m + '/Album One/02 - two.mp3'); run('flac', '-s', '-o', m + '/Album One/01 - Come\u00e7o.flac', d + '/3.wav')
-    lines = ['\ufeff#EXTM3U', '#EXTINF:5,Somebody - Something', '\u00e1lbum\\tr\u00eas.wav', '', './root song.mp3', 'gone/nothing.mp3', '/Album One/02 - TWO.MP3', 'LATIN', 'nothing.flac', f'\u00c1lbum/{long}.wav', 'root song.mp3']
+    named = ['01 - Some\\thing \u00e9', 'title ' * 20]      # the others keep the names of their files
+    lines = ['\ufeff#EXTM3U', '#EXTINF:5, ' + named[0], '#EXTGRP:x', '\u00e1lbum\\tr\u00eas.wav', '', './root song.mp3', '#EXTINF:5,Gone', 'gone/nothing.mp3', '/Album One/02 - TWO.MP3', '#EXTINF:5', 'LATIN', '#EXTINF:5,', 'nothing.flac',
+             f'\u00c1lbum/{long}.wav', '#EXTINF:-1,' + named[1], 'root song.mp3']
     open(m + '/Playlist.m3u', 'wb').write('\r\n'.join(lines).encode().replace(b'LATIN', 'Album One/01 - Come\u00e7o.flac'.encode('latin1')))
     n = d + '/n'; os.makedirs(n + '/Artwork/Back'); os.makedirs(n + '/Music/CD 1'); open(n + '/Artwork/Back/a.txt', 'w').write('no'); wav(n + '/Music/CD 1/1 first.wav', x[0]); wav(n + '/Music/CD 1/2 second.wav', x[1])
     disc(d, 'LISTED', m); disc(d, 'FOLDERS', n); e = Console(d, 'playlist', 'LISTED.cue', 'FOLDERS.cue'); e.swap(); e.snap('start'); order = e.names(); print('  ', [o[:12] for o in order])
-    assert order[:4] == ['tr\u00eas', 'root song', '02 - two', '01 - Come\u00e7o'] and order[4][:90] == long[:90] and order[5:] == ['root song'] and e.track()['index'] == 0, order
-    e.press('circle', 'circle'); e.until(lambda: e.names() == ['Album One', '\u00c1lbum', 'root song'], 10); e.snap('top'); e.press('circle'); e.until(lambda: e.names() == order, 10); time.sleep(1); e.snap('list')
+    assert order[:4] == [named[0], 'root song', '02 - two', '01 - Come\u00e7o'] and order[4][:90] == long[:90] and order[5:] == [named[1][:39]] and e.track()['index'] == 0 and e.track()['title'] == named[0], order
+    e.until(lambda: e.track()['index'] == 1 and e.track()['at'] > .3, 20, .1)       # the first MP3 keeps the console busy for 0.3 s, and buttons pressed then are lost
+    e.press('circle', 'circle'); top = lambda: e.names() == ['Playlist', 'Album One', '\u00c1lbum', 'root song']; e.until(top, 10); e.snap('top')
+    e.press('cross'); e.until(lambda: e.names() == order, 10); e.press('circle'); e.until(top, 10); e.press('circle'); e.until(lambda: e.names() == order, 10); time.sleep(1); e.snap('list')
     e.until(lambda: e.track()['index'] == 5, 40); e.swap(); e.until(lambda: e.track()['title'] == '1 first', 10); assert e.names() == ['1 first', '2 second']; e.snap('folders'); e.press('circle', 'circle', 'circle'); e.until(lambda: e.names() == ['Artwork', 'Music'], 10)
     rec = e.stop(); two = decode(m + '/Album One/02 - two.mp3')
     at = [compare(rec, r, what, 45) for r, what in ((x[0], '1st, WAV'), (two, '3rd, MP3'), (x[3], '4th, FLAC'), (x[4], '5th, long name'))]; assert at == sorted(at), at; assert e.under == 0

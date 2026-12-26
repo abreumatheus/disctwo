@@ -11,6 +11,7 @@ void copy(char (&to)[N], const char* from) {  // cut to fit
     to[i] = 0;
 }
 
+#define SHARED __attribute__((noinline))      // one copy of each, or lite is too large for its memory card
 struct Text {
     char* out;
     int max, n = 0;  // max includes the terminator
@@ -34,8 +35,8 @@ struct Text {
         else if (c < 32 || (c > 126 && c < 160) || c > 255) c = '?';
         if (n < max - 1) out[n++] = char(c), out[n] = 0;
     }
-    void latin1(const u8* p, u32 len) { while (len-- && *p) put(*p++); }
-    void utf8(const u8* p, u32 len) {
+    SHARED void latin1(const u8* p, u32 len) { while (len-- && *p) put(*p++); }
+    SHARED void utf8(const u8* p, u32 len) {
         const u8* end = p + len;
         while (p < end && *p) {
             u32 c = *p++;
@@ -45,7 +46,7 @@ struct Text {
             put(c);
         }
     }
-    void utf16(const u8* p, u32 len, bool big) {
+    SHARED void utf16(const u8* p, u32 len, bool big) {
         for (; len >= 2; p += 2, len -= 2) {
             u32 c = big ? p[0] << 8 | p[1] : p[1] << 8 | p[0];
             if (!c) break;
