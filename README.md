@@ -196,6 +196,11 @@ Something else? [Open an issue](https://github.com/abreumatheus/disctwo/issues) 
 
 disctwo is free and open source. If you enjoy it, you can [buy me a coffee](https://ko-fi.com/matheusabreu).
 
+## More
+
+[dvdtwo](https://github.com/abreumatheus/dvdtwo) is a DVD player for the PlayStation 2, by the same author. It plays discs from any
+region, with their menus, and upscales them to 1080i with a tuned Lanczos filter.
+
 ## Building
 
 You need Docker, and Python 3 for the memory cards. No BIOS dump is needed.
